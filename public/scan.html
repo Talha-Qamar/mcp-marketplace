@@ -31,30 +31,17 @@
         <div class="card" id="scan-selector" style="margin-bottom:2rem;">
             <h3 style="margin-bottom:1rem;">Select a Server to Scan</h3>
             <p style="color:var(--text-3);font-size:0.875rem;margin-bottom:1.25rem;">
-                Choose one of the demo servers below, or use the field to scan any marketplace server.
-                Results are deterministic — the same server always produces the same verdict.
+                Choose one of the real servers below (pinned releases, labelled by the GitHub Advisory Database),
+                or use the field to scan any marketplace server. The same commit always produces the same verdict.
             </p>
 
-            <!-- Demo server quick-picks -->
-            <div style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-bottom:1.25rem;">
-                <button class="btn btn-outline" id="pick-weather" onclick="pickServer('weather-tools')">
-                    🌤 Weather Tools <span style="color:var(--success);font-size:0.75rem;">(expects PASS)</span>
-                </button>
-                <button class="btn btn-outline" id="pick-dbhelper" onclick="pickServer('db-helper')">
-                    🗄 DB Helper <span style="color:var(--success);font-size:0.75rem;">(expects PASS: parameterised SQL)</span>
-                </button>
-                <button class="btn btn-outline" id="pick-docshelper" onclick="pickServer('docs-helper')">
-                    📄 Docs Helper <span style="color:var(--warning);font-size:0.75rem;">(expects REVIEW)</span>
-                </button>
-                <button class="btn btn-outline" id="pick-shell" onclick="pickServer('shell-runner')">
-                    💀 Shell Runner <span style="color:var(--error);font-size:0.75rem;">(expects FAIL)</span>
-                </button>
-            </div>
+            <!-- Real-server quick-picks (filled from /api/mcs/real-demo) -->
+            <div id="scan-picks" style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-bottom:1.25rem;"></div>
 
             <div style="display:flex;gap:0.75rem;align-items:flex-end;flex-wrap:wrap;">
                 <div class="form-field" style="flex:1;min-width:200px;margin:0;">
                     <label class="label" for="server-slug-input">Server Slug</label>
-                    <input class="input" id="server-slug-input" placeholder="e.g. weather-tools" value="">
+                    <input class="input" id="server-slug-input" placeholder="e.g. maigret-vulnerable" value="">
                 </div>
                 <div style="display:flex;align-items:center;gap:0.5rem;">
                     <label style="display:flex;align-items:center;gap:0.5rem;color:var(--text-2);font-size:0.875rem;cursor:pointer;">
@@ -107,10 +94,23 @@
 
     function pickServer(slug) {
         document.getElementById('server-slug-input').value = slug;
-        document.querySelectorAll('#scan-selector .btn').forEach(b => b.classList.remove('active'));
-        const el = document.getElementById('pick-' + slug.replace('-', ''));
+        document.querySelectorAll('#scan-picks .btn').forEach(b => { b.style.borderColor = ''; });
+        const el = document.getElementById('pick-' + slug);
         if (el) el.style.borderColor = 'var(--accent)';
     }
+
+    // One button per seeded real server, with its external label.
+    (async function loadPicks() {
+        const servers = await fetch('/api/mcs/real-demo').then(r => r.json()).catch(() => []);
+        const LABEL = { vulnerable: 'advisory: vulnerable release', patched: 'advisory: patched release', no_advisory: 'no published advisory' };
+        document.getElementById('scan-picks').innerHTML = servers.filter(s => s.seed).map(s => {
+            const ids = (s.label.advisories || []).map(a => a.cve || a.ghsa).slice(0, 1).join('');
+            return `<button class="btn btn-outline" id="pick-${escapeHtml(s.seed)}" onclick="pickServer('${escapeHtml(s.seed)}')" style="flex-direction:column;align-items:flex-start;gap:0.1rem;">
+                <span>${escapeHtml(s.name)}</span>
+                <span style="color:var(--text-3);font-size:0.72rem;font-weight:400;">${escapeHtml(LABEL[s.label.kind] || s.label.kind)}${ids ? ' · ' + escapeHtml(ids) : ''}</span>
+            </button>`;
+        }).join('');
+    })();
 
     async function startScan() {
         const slug = document.getElementById('server-slug-input').value.trim();

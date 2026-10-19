@@ -48,9 +48,9 @@
                 </div>
                 <div style="margin-top:1rem;display:flex;gap:0.5rem;flex-wrap:wrap;">
                     <span style="color:var(--text-3);font-size:0.8125rem;">Or load a demo:</span>
-                    <button class="btn btn-outline btn-xs" onclick="loadBySlug('weather-tools')">weather-tools (PASS)</button>
-                    <button class="btn btn-outline btn-xs" onclick="loadBySlug('db-helper')">db-helper (REVIEW)</button>
-                    <button class="btn btn-outline btn-xs" onclick="loadBySlug('shell-runner')">shell-runner (FAIL)</button>
+                    <button class="btn btn-outline btn-xs" onclick="loadBySlug('maigret-patched')">maigret-patched (PASS)</button>
+                    <button class="btn btn-outline btn-xs" onclick="loadBySlug('mcp-git-vulnerable')">mcp-git-vulnerable (REVIEW)</button>
+                    <button class="btn btn-outline btn-xs" onclick="loadBySlug('maigret-vulnerable')">maigret-vulnerable (FAIL)</button>
                 </div>
             </div>
             <div id="attestation-inspector-container"></div>
@@ -75,14 +75,14 @@
                     This uses real SHA-256, Ed25519, and Merkle proof verification — not simulated.
                 </p>
                 <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1.25rem;">
-                    <button class="btn btn-outline" onclick="loadVerify('weather-tools')">🌤 weather-tools</button>
-                    <button class="btn btn-outline" onclick="loadVerify('db-helper')">🗄 db-helper</button>
-                    <button class="btn btn-outline" onclick="loadVerify('shell-runner')">💀 shell-runner</button>
+                    <button class="btn btn-outline" onclick="loadVerify('maigret-patched')">maigret-patched</button>
+                    <button class="btn btn-outline" onclick="loadVerify('mcp-time')">mcp-time</button>
+                    <button class="btn btn-outline" onclick="loadVerify('maigret-vulnerable')">maigret-vulnerable</button>
                 </div>
                 <div style="display:flex;gap:0.75rem;align-items:flex-end;">
                     <div class="form-field" style="flex:1;margin:0;">
                         <label class="label">Server Slug</label>
-                        <input class="input" id="verify-slug-input" placeholder="e.g. weather-tools">
+                        <input class="input" id="verify-slug-input" placeholder="e.g. maigret-patched">
                     </div>
                     <button class="btn btn-primary" onclick="startVerify()">▶ Verify Now</button>
                 </div>

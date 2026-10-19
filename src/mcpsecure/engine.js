@@ -16,6 +16,7 @@
  */
 
 const { runPipeline, loadRuleset } = require('./orchestrator/pipeline');
+const groundTruth = require('./ground_truth');
 
 const THREAT_LABELS = require('../../contracts/threats.json').threats;
 
@@ -131,6 +132,68 @@ function compactResults(slots, bundle) {
   }));
 }
 
+// Source of the files behind the verdict, for the side-by-side code view: every
+// file with a finding that counted (effective score ≥ the review threshold),
+// every file defining a tool whose description is built at runtime, and, for a
+// real server with a known advisory, every code file the official fix changed.
+// `marks` are the lines to highlight: 'flagged' (a finding), 'review' (a
+// coverage gap) or 'fix' (changed by the official fix). Files over
+// MAX_VIEW_LINES keep a window around the marks.
+const MAX_VIEW_FILES = 8;
+const MAX_VIEW_LINES = 1500;
+const VIEW_CONTEXT = 40;
+
+function evidenceFiles(bundle, results, decision, reviewMin, fixLines = null) {
+  const files = new Map(((bundle && bundle.files) || []).map(f => [f.path, f.content]));
+  const counted = new Map((decision.effective_findings || [])
+    .filter(e => e.effective_score >= reviewMin).map(e => [e.finding_id, e]));
+  const marks = new Map(); // path -> [{line, kind, finding_id, threat, slot, score, text}]
+  const add = (p, m) => { if (files.has(p)) (marks.get(p) || marks.set(p, []).get(p)).push(m); };
+
+  for (const s of results) {
+    for (const f of s.findings) {
+      const e = counted.get(f.finding_id);
+      const loc = f.location || {};
+      if (!e || !loc.file) continue;
+      const lines = new Set(((f.details && f.details.evidence_lines) || []).map(l => l.line).filter(Boolean));
+      if (!lines.size && loc.line) lines.add(loc.line);
+      for (const line of lines) {
+        add(loc.file, { line, kind: 'flagged', finding_id: f.finding_id, threat: f.threat, slot: s.slot, score: e.effective_score });
+      }
+    }
+  }
+  for (const t of (bundle && bundle.tools) || []) {
+    if (t.description_resolved !== false || !t.file) continue;
+    const line = (t.handler && t.handler.start_line) || 1;
+    add(t.file, { line, kind: 'review', text: `description of tool '${t.name}' is built at runtime and could not be checked` });
+  }
+
+  for (const [p, lines] of Object.entries(fixLines || {})) {
+    for (const line of lines) add(p, { line, kind: 'fix' });
+  }
+
+  // files with findings first, then review marks, then fix-only files
+  const rank = ms => (ms.some(m => m.kind === 'flagged') ? 0 : ms.some(m => m.kind === 'review') ? 1 : 2);
+  return [...marks.entries()].sort((a, b) => rank(a[1]) - rank(b[1])).slice(0, MAX_VIEW_FILES).map(([p, ms]) => {
+    const all = files.get(p).split('\n');
+    let start = 1;
+    let end = all.length;
+    if (all.length > MAX_VIEW_LINES) {
+      const ln = ms.map(m => m.line);
+      start = Math.max(1, Math.min(...ln) - VIEW_CONTEXT);
+      end = Math.min(all.length, Math.max(Math.max(...ln) + VIEW_CONTEXT, start + 200), start + MAX_VIEW_LINES - 1);
+    }
+    return {
+      path: p,
+      start_line: start,
+      total_lines: all.length,
+      truncated: start > 1 || end < all.length,
+      text: all.slice(start - 1, end).join('\n'),
+      marks: ms.sort((a, b) => a.line - b.line),
+    };
+  });
+}
+
 /**
  * @param {object} request  { serverId, source, listing, declaredTools }
  * @param {number} [version=1]
@@ -174,6 +237,9 @@ async function runScan(request, version = 1, onStage = null) {
     blockedReason: snapshot.blockedReason || null,
   });
 
+  const results = compactResults(slots, bundle);
+  const reviewMin = out.ruleset.thresholds.review;
+  const truth = groundTruth.find(bundle.source);
   const modelVersionHashes = {};
   for (const s of slots) {
     if (s.result.analyzer && s.result.analyzer.artifact_hash) modelVersionHashes[s.slot] = s.result.analyzer.artifact_hash;
@@ -196,7 +262,10 @@ async function runScan(request, version = 1, onStage = null) {
       notes: bundle.coverage.notes,
     },
     analyzers: legacyAnalyzers(slots, decision),
-    results: compactResults(slots, bundle),
+    results,
+    evidence_files: evidenceFiles(bundle, results, decision, reviewMin, truth && truth.fix_changed_lines),
+    // external label of a known real server; attached after the policy decided
+    ground_truth: truth ? groundTruth.assess(truth, verdict, results, decision, reviewMin) : null,
     policy: {
       verdict: decision.verdict,
       reasons: decision.reasons,
@@ -223,4 +292,4 @@ function currentRuleset() {
   return loadRuleset();
 }
 
-module.exports = { runScan, currentRuleset };
+module.exports = { runScan, currentRuleset, evidenceFiles };

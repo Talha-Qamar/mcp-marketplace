@@ -267,6 +267,8 @@ function reviewQueue() {
           policy: scan.policy,
           analyzers: scan.analyzers,
           results: scan.results,
+          evidence_files: scan.evidence_files,
+          ground_truth: scan.ground_truth,
           triage: scan.triage,
           subject: scan.subject,
           createdAt: scan.createdAt,

@@ -14,7 +14,7 @@ const ROOT = path.join(__dirname, '..');
 const HAVE_MODEL_B = fs.existsSync(path.join(ROOT, 'model_b_service', '.venv', 'bin', 'python'));
 
 function boot(dir, port) {
-  const env = { ...process.env, PORT: String(port), MCS_DB_PATH: path.join(dir, 'r.db'), SESSION_SECRET: 'r' };
+  const env = { ...process.env, PORT: String(port), MCS_DB_PATH: path.join(dir, 'r.db'), SESSION_SECRET: 'r', MCS_SEED_FIXTURES: '1' };
   if (!fs.existsSync(env.MCS_DB_PATH)) execFileSync(process.execPath, ['database/seed.js'], { cwd: ROOT, env, stdio: 'ignore' });
   const proc = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';

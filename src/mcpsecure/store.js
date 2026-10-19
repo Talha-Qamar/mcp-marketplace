@@ -82,6 +82,8 @@ function parseScanRow(row) {
     ingest: record.ingest || null,
     results: record.results || [],
     policy: record.policy || null,
+    evidence_files: record.evidence_files || null, // null: recorded before the code view existed
+    ground_truth: record.ground_truth || null,
     triage: record.triage || null,
     id: row.id,
     serverId: row.server_id,
@@ -156,7 +158,9 @@ function getLatestBlockNumber() {
 // ─── Watcher Rows ─────────────────────────────────────────────────────────────
 
 function getWatcherRows() {
-  return allRows(`SELECT * FROM mcs_watcher_rows ORDER BY updated_at DESC`).map(parseWatcherRow);
+  // servers withdrawn from the catalog (old bundled fixtures) are no longer watched
+  return allRows(`SELECT w.* FROM mcs_watcher_rows w JOIN servers s ON s.id = w.server_id
+                  WHERE COALESCE(s.listing_status, '') != 'withdrawn' ORDER BY w.updated_at DESC`).map(parseWatcherRow);
 }
 
 function getWatcherRow(serverId) {

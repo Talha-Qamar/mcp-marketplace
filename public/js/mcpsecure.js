@@ -380,7 +380,8 @@ function streamScan(slug, options = {}) {
  * @param {object} scanResult - from /api/mcs/scan
  * @param {Function} onComplete - called after all stages animate
  */
-async function renderPipelineAnimation(container, scanResult, onComplete, liveFacts = null) {
+// opts.evidence: false when the caller shows "Why this verdict" itself (publish).
+async function renderPipelineAnimation(container, scanResult, onComplete, liveFacts = null, opts = {}) {
   const { scanRecord, attestation } = scanResult;
   const { snapshot, analyzers, verdict, policyVersion, rulesetHash } = scanRecord;
 
@@ -450,20 +451,15 @@ async function renderPipelineAnimation(container, scanResult, onComplete, liveFa
       </div>` : ''}
 
       ${verdict !== 'PASS' ? `
-      <!-- Blocked from Blockchain notice -->
-      <div class="mcs-stage mcs-stage-pending" id="stage-blockchain-blocked" style="border-color:rgba(239,68,68,0.3);background:rgba(239,68,68,0.04);">
-        <div class="mcs-stage-icon">⛔</div>
+      <!-- Not recorded on-chain (any verdict but PASS) -->
+      <div class="mcs-stage mcs-stage-pending" id="stage-blockchain-blocked">
+        <div class="mcs-stage-icon">🔒</div>
         <div class="mcs-stage-body">
-          <div class="mcs-stage-title" style="color:var(--error);">Blockchain Storage Blocked — Detection Not Clear</div>
+          <div class="mcs-stage-title">Not recorded on-chain</div>
           <div class="mcs-stage-content" id="blocked-content">
-            <p style="margin:0.25rem 0 0.5rem;color:var(--text-2);">
-              Because the detection pipeline detected security threats or flags, <strong>hashes were withheld</strong> and this server <strong>cannot be stored in the blockchain</strong>.
+            <p style="margin:0.25rem 0 0;color:var(--text-2);font-size:0.875rem;">
+              Only a PASS is hashed, signed and anchored. No hashes, transparency-log entry or blockchain anchor were created for this scan.
             </p>
-            <div style="font-size:0.8125rem;color:var(--text-3);font-family:var(--font-mono);">
-              • Blockchain Anchor: None (Blocked)<br>
-              • Transparency Log Entry: None (Withheld)<br>
-              • Hashes Committed: False
-            </div>
           </div>
         </div>
         <div class="mcs-stage-spinner" id="blocked-spinner"></div>
@@ -624,14 +620,14 @@ async function renderPipelineAnimation(container, scanResult, onComplete, liveFa
   stageStart('stage-verdict');
   await stageDelay(STAGE_DELAY * 0.5);
   const vEl = document.getElementById('verdict-content');
-  vEl.innerHTML = verdictBadge(verdict, true);
+  vEl.innerHTML = verdictBadge(verdict);
 
   const descMap = {
-    PASS: 'All detection models clear. No threats detected. Clearance granted for hash generation and blockchain storage.',
-    REVIEW: 'Uncertain: a finding could not be proven, or part of the server could not be analysed. It waits for a human reviewer. Hashes and blockchain storage withheld.',
-    FAIL: 'Critical security threats detected! Server rejected. Hashes withheld from blockchain registration.',
+    PASS: 'No finding reached the review threshold. The server is approved; its hashes are generated and recorded.',
+    REVIEW: 'A finding could not be proven, or part of the server could not be analysed. A human reviewer decides; nothing is recorded until then.',
+    FAIL: 'The server is rejected. Nothing is recorded on-chain.',
   };
-  vEl.innerHTML += `<p style="margin-top:1rem;color:var(--text-2);">${descMap[verdict]}</p>` + renderVerdictEvidence(scanRecord);
+  vEl.innerHTML += `<p style="margin-top:0.6rem;color:var(--text-2);font-size:0.9rem;">${descMap[verdict]}</p>` + (opts.evidence === false ? '' : renderVerdictEvidence(scanRecord));
   stageDone('stage-verdict');
 
   // ── Model C (REVIEW only) ─────────────────────────────────────────────────
@@ -656,11 +652,11 @@ async function renderPipelineAnimation(container, scanResult, onComplete, liveFa
     stageDone('stage-modelc');
   }
 
-  // ── Handle NOT PASS: Blockchain Storage Blocked ───────────────────────────
+  // ── Handle NOT PASS: nothing recorded on-chain ────────────────────────────
   if (verdict !== 'PASS') {
     stageStart('stage-blockchain-blocked');
     await stageDelay(STAGE_DELAY * 0.6);
-    stageDone('stage-blockchain-blocked', true);
+    stageDone('stage-blockchain-blocked');
   }
 
   // ── Handle PASS: Generate Hashes THEN Store to Blockchain ─────────────────
@@ -720,54 +716,19 @@ async function renderPipelineAnimation(container, scanResult, onComplete, liveFa
   await stageDelay(STAGE_DELAY * 0.4);
   const finalEl = document.getElementById('pipeline-final');
 
-  if (verdict === 'PASS') {
-    finalEl.innerHTML = `
-      <div class="mcs-final-card mcs-final-pass">
-        <div class="mcs-final-badge">${verdictBadge(verdict, true)}</div>
-        <div class="mcs-final-meta">
-          <div>Detection: <strong style="color:var(--success)">100% Clear</strong></div>
-          <div>Hashes: <strong style="color:var(--success)">Generated (SHA-256)</strong></div>
-          <div>Blockchain: <strong style="color:var(--accent)">Stored &amp; Anchored${scanResult.anchored ? ` (Block #${scanResult.anchored.blockNumber})` : ''}</strong></div>
-          <div>Log Index: <strong>#${scanResult.logIndex !== undefined && scanResult.logIndex !== null ? scanResult.logIndex : '0'}</strong></div>
-        </div>
-        <div class="mcs-final-actions">
-          <button class="btn btn-primary" onclick="location.href='/attestations?id=${attestation?.attestationId}'">View Blockchain Attestation</button>
-        </div>
+  const logIndex = scanResult.logIndex !== undefined && scanResult.logIndex !== null ? scanResult.logIndex : '0';
+  const summary = verdict === 'PASS'
+    ? [['Hashes', 'generated (SHA-256)'], ['Blockchain', `recorded${scanResult.anchored ? `, block #${scanResult.anchored.blockNumber}` : ''}`], ['Log index', `#${logIndex}`]]
+    : [['Hashes', 'not generated'], ['Blockchain', 'not recorded'], ['Next', verdict === 'FAIL' ? 'listing rejected' : 'waiting for a human reviewer']];
+  finalEl.innerHTML = `
+    <div class="mcs-final-card">
+      <div class="mcs-final-meta">
+        <div>Verdict ${verdictBadge(verdict)}</div>
+        ${summary.map(([k, v]) => `<div>${k}: <strong>${escapeHtml(v)}</strong></div>`).join('')}
       </div>
-    `;
-  } else if (verdict === 'FAIL') {
-    finalEl.innerHTML = `
-      <div class="mcs-final-card mcs-final-fail">
-        <div class="mcs-final-badge">${verdictBadge(verdict, true)}</div>
-        <div class="mcs-final-meta">
-          <div>Detection: <strong style="color:var(--error)">Threats Detected</strong></div>
-          <div>Hashes: <strong style="color:var(--error)">Not Generated (Withheld)</strong></div>
-          <div>Blockchain: <strong style="color:var(--error)">Blocked from Chain</strong></div>
-        </div>
-        <div class="mcs-final-actions">
-          <div class="mcs-reject-card">
-            <strong>❌ Rejection Enforced:</strong> Malicious signals were detected during the detection pipeline. In accordance with security policy, hashes were withheld and no record was stored in the blockchain.
-          </div>
-        </div>
-      </div>
-    `;
-  } else {
-    finalEl.innerHTML = `
-      <div class="mcs-final-card mcs-final-review">
-        <div class="mcs-final-badge">${verdictBadge(verdict, true)}</div>
-        <div class="mcs-final-meta">
-          <div>Detection: <strong style="color:var(--warning)">Flagged for Review</strong></div>
-          <div>Hashes: <strong style="color:var(--warning)">Withheld (Pending)</strong></div>
-          <div>Blockchain: <strong style="color:var(--warning)">Not Stored</strong></div>
-        </div>
-        <div class="mcs-final-actions">
-          <div style="color:var(--warning);font-size:0.875rem;line-height:1.6;">
-            ⚠️ <strong>Review Required:</strong> Potential threats detected. Hashes will only be generated and committed to the blockchain after a human security reviewer clears the submission.
-          </div>
-        </div>
-      </div>
-    `;
-  }
+      ${verdict === 'PASS' && attestation ? `<div class="mcs-final-actions"><button class="btn btn-outline btn-sm" onclick="location.href='/attestations?id=${attestation.attestationId}'">View attestation</button></div>` : ''}
+    </div>
+  `;
 
   if (onComplete) onComplete(scanResult);
 }
@@ -1375,7 +1336,7 @@ const MCSVerifier = (() => {
           <span style="color:var(--text-3);font-size:0.8125rem;">Or use a seeded external candidate:</span>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem;">
             <button class="btn btn-outline btn-sm" onclick="document.getElementById('vf-candidate-ref').value='https://github.com/modelcontextprotocol/servers/tree/main/src/fetch';document.getElementById('vf-requester').value='Acme MCP Market'">Official fetch server</button>
-            <button class="btn btn-outline btn-sm" onclick="document.getElementById('vf-candidate-ref').value='demo:shell-runner';document.getElementById('vf-requester').value='Beta Marketplace'">Shell Runner (bundled demo)</button>
+            <button class="btn btn-outline btn-sm" onclick="document.getElementById('vf-candidate-ref').value='https://github.com/BurtTheCoder/mcp-maigret/tree/v1.0.12';document.getElementById('vf-requester').value='Beta Marketplace'">mcp-maigret v1.0.12 (CVE-2026-2130)</button>
           </div>
         </div>
         <button class="btn btn-primary" onclick="MCSVerifier.runExternal()">
@@ -1615,6 +1576,86 @@ const RULE_TEXT = {
   runtime_descriptions: 'A tool description is built at runtime and could not be checked.',
 };
 
+const SLOT_NAME = { ast_taint: 'AST taint (Python)', ts_taint: 'TS/JS taint', model_b: 'Model B', ingest_checks: 'Ingest checks' };
+
+function evidenceScoreNote(e) {
+  return e.effective_score < e.raw_score
+    ? `score ${e.raw_score.toFixed(2)} → <strong>${e.effective_score.toFixed(2)}</strong> (capped: no proven data flow)`
+    : `score <strong>${e.effective_score.toFixed(2)}</strong>${e.corroborated_by ? (String(e.corroborated_by).startsWith('sha256:') ? ' · confirmed by a taint analyzer' : ` · ${escapeHtml(e.corroborated_by).replace('_', ' ')}`) : ''}`;
+}
+
+/**
+ * Ground truth for a known real server: its label from the GitHub Advisory
+ * Database, what that label expects, the verdict, and, for a vulnerable
+ * release, whether the flagged code is the code the official fix changed.
+ */
+function renderGroundTruth(gt) {
+  if (!gt || !gt.label) return '';
+  const l = gt.label;
+  const threats = (l.threats || []).map(t => THREAT_LABEL[t] || t).join(', ');
+  const advisories = (l.advisories || []).slice(0, 3).map(a =>
+    `<li><a href="${escapeHtml(a.url)}" target="_blank" rel="noopener">${escapeHtml(a.ghsa)}</a>${a.cve ? ` · ${escapeHtml(a.cve)}` : ''} (${escapeHtml(a.severity)}): ${escapeHtml(a.summary)}</li>`).join('')
+    + ((l.advisories || []).length > 3 ? `<li>… and ${l.advisories.length - 3} more advisories</li>` : '');
+  const what = l.kind === 'vulnerable'
+    ? `<strong>Known-vulnerable release</strong>: ${escapeHtml(threats)}. Vulnerable up to ${escapeHtml(l.vulnerable_tag)}${l.fixed_tag ? `, fixed in ${escapeHtml(l.fixed_tag)}` : ''}.`
+    : l.kind === 'patched'
+      ? `<strong>Patched release</strong> (${escapeHtml(l.fixed_tag)}): the maintainers' fix for the advisory below.`
+      : `<strong>No published advisory</strong> for this server. That is not proof it is safe; it is the expected outcome for an official server.`;
+  const expected = gt.expected === 'PASS' ? 'approved (PASS)' : 'not approved (FAIL or REVIEW)';
+  let fixLine = '';
+  if (gt.fix_overlap) {
+    const hits = gt.fix_overlap.findings || [];
+    const matched = hits.filter(h => h.threat_matches);
+    const show = (matched.length ? matched : hits).slice(0, 3).map(h =>
+      `<code>${escapeHtml(h.file)}:${h.line}</code>${h.function ? ` ${escapeHtml(h.function)}()` : ''}`).join(', ');
+    fixLine = hits.length
+      ? `<div class="mcs-gt-row"><span>Located</span><span>${matched.length ? 'The flagged code is the code the official fix changed' : 'A flagged finding is in code the fix changed, but of another threat type'}: ${show}${hits.length > 3 ? ' …' : ''}</span></div>`
+      : `<div class="mcs-gt-row"><span>Located</span><span>No counted finding lies in the code the official fix changed.</span></div>`;
+  }
+  return `<div class="mcs-gt">
+    <div class="mcs-gt-head">Ground truth · ${escapeHtml(l.source)}</div>
+    <div class="mcs-gt-row"><span>Label</span><span>${what}${advisories ? `<ul>${advisories}</ul>` : ''}</span></div>
+    <div class="mcs-gt-row"><span>Result</span><span>Expected ${expected} · verdict <strong>${escapeHtml(gt.verdict)}</strong> · <strong class="${gt.agrees ? 'mcs-gt-ok' : 'mcs-gt-bad'}">${gt.agrees ? 'agrees with the label' : 'does not agree with the label'}</strong></span></div>
+    ${fixLine}
+  </div>`;
+}
+
+/**
+ * Side-by-side code view (like a split git diff): the complete file, lines a
+ * finding flagged in red, lines behind a coverage (REVIEW) rule in amber, all
+ * other code in green. Files come from the scan record (evidence_files).
+ */
+function renderCodeView(files, uid) {
+  const tabs = files.length > 1
+    ? `<div class="mcs-cv-tabs">${files.map((f, i) => `<button type="button" class="mcs-cv-tab${i ? '' : ' active'}" data-cv-tab="${uid}-${i}">${escapeHtml(f.path)}${f.marks.some(m => m.kind === 'flagged') ? ` <span class="mcs-cv-count">${new Set(f.marks.filter(m => m.kind === 'flagged').map(m => m.line)).size}</span>` : ''}</button>`).join('')}</div>`
+    : '';
+  const bodies = files.map((f, i) => {
+    const byLine = new Map();
+    const fixed = new Set(f.marks.filter(m => m.kind === 'fix').map(m => m.line));
+    for (const m of f.marks) if (m.kind !== 'fix') (byLine.get(m.line) || byLine.set(m.line, []).get(m.line)).push(m);
+    const rows = f.text.split('\n').map((text, k) => {
+      const n = f.start_line + k;
+      const ms = byLine.get(n) || [];
+      const flagged = ms.filter(m => m.kind === 'flagged');
+      const kind = flagged.length ? 'flag' : ms.length ? 'review' : 'plain';
+      // one note per line: each threat with the analyzers that reported it
+      const byThreat = new Map();
+      for (const m of flagged) (byThreat.get(m.threat) || byThreat.set(m.threat, []).get(m.threat)).push(`${SLOT_NAME[m.slot] || m.slot} ${Number(m.score).toFixed(2)}`);
+      const note = flagged.length
+        ? [...byThreat].map(([t, by]) => `<strong>${escapeHtml(THREAT_LABEL[t] || t)}</strong> · ${escapeHtml([...new Set(by)].join(', '))}`).join('<br>')
+        : ms.length ? `<strong>Needs review</strong> · ${escapeHtml(ms[0].text)}` : '';
+      return `<div class="mcs-cv-row mcs-cv-${kind}${fixed.has(n) ? ' mcs-cv-fixline' : ''}" data-line="${n}"${fixed.has(n) ? ' title="Changed by the official fix"' : ''}><span class="mcs-cv-ln">${n}</span><span class="mcs-cv-fx"></span><span class="mcs-cv-tx">${escapeHtml(text) || ' '}</span></div>${note ? `<div class="mcs-cv-note mcs-cv-note-${kind}">${note}</div>` : ''}`;
+    }).join('');
+    const head = `<div class="mcs-cv-head"><code>${escapeHtml(f.path)}</code><span>${f.truncated ? `lines ${f.start_line}–${f.start_line + f.text.split('\n').length - 1} of ${f.total_lines}` : `${f.total_lines} lines`}</span></div>`;
+    return `<div class="mcs-cv-file" data-cv-file="${uid}-${i}" data-path="${escapeHtml(f.path)}"${i ? ' hidden' : ''}>${head}<div class="mcs-cv-scroll">${rows}</div></div>`;
+  }).join('');
+  return `<div class="mcs-codeview" data-cv="${uid}">
+    ${tabs}${bodies}
+    <div class="mcs-cv-legend"><span><i class="mcs-cv-sw mcs-cv-sw-flag"></i>Flagged by an analyzer</span><span><i class="mcs-cv-sw mcs-cv-sw-review"></i>Needs human review</span><span><i class="mcs-cv-sw"></i>Not flagged</span>${files.some(f => f.marks.some(m => m.kind === 'fix')) ? '<span><i class="mcs-cv-sw mcs-cv-sw-fix"></i>Changed by the official fix</span>' : ''}</div>
+  </div>`;
+}
+
+let evidenceUid = 0;
 function renderVerdictEvidence(scanRecord) {
   if (!scanRecord || !scanRecord.policy) return '';
   const pol = scanRecord.policy;
@@ -1625,55 +1666,151 @@ function renderVerdictEvidence(scanRecord) {
   const decisive = (pol.reasons || []).filter(r => r.verdict);
   const counted = (pol.effective_findings || []).filter(e => e.effective_score >= 0.4);
   const evidenceOnly = (pol.effective_findings || []).length - counted.length;
+  const truth = renderGroundTruth(scanRecord.ground_truth);
   if (!decisive.length && !counted.length) {
-    return `<div class="mcs-evidence"><div class="mcs-evidence-title">Why this verdict</div>
+    return `<div class="mcs-evidence"><div class="mcs-evidence-title">Why this verdict</div>${truth}
       <p style="margin:0;color:var(--text-2);font-size:0.85rem;">No rule fired: every required analyzer ran, the code was covered, and no finding reached the review threshold.${evidenceOnly ? ` (${evidenceOnly} low-score finding(s) kept as evidence only.)` : ''}</p></div>`;
   }
+  const files = (scanRecord.evidence_files || []).filter(f => f && typeof f.text === 'string' && Array.isArray(f.marks));
+  const uid = 'ev' + (++evidenceUid);
+  const fileIndex = new Map(files.map((f, i) => [f.path, i]));
   const rules = decisive.map(r => `<li><strong>${escapeHtml(r.verdict)}</strong> · ${escapeHtml(RULE_TEXT[r.rule] || r.rule)}<br><span style="color:var(--text-3);">${escapeHtml(r.message)}</span></li>`).join('');
   const cards = counted.slice(0, 8).map(e => {
     const f = all.get(e.finding_id) || {};
     const loc = f.location || {};
     const d = f.details || {};
     const where = loc.file ? `${escapeHtml(loc.file)}${loc.line ? ':' + loc.line : ''}${loc.function ? ` in <code>${escapeHtml(loc.function.name)}()</code>` : ''}` : 'listing text';
-    const lines = (d.evidence_lines || (d.code_excerpt ? [{ line: loc.line, text: d.code_excerpt }] : []))
-      .map(l => `<div><span class="mcs-evidence-ln">${escapeHtml(l.line || '')}</span>${escapeHtml(l.text)}</div>`).join('');
+    const evLines = d.evidence_lines || (d.code_excerpt ? [{ line: loc.line, text: d.code_excerpt }] : []);
+    const inView = loc.file && fileIndex.has(loc.file);
+    const lines = inView ? '' : evLines.map(l => `<div><span class="mcs-evidence-ln">${escapeHtml(l.line || '')}</span>${escapeHtml(l.text)}</div>`).join('');
+    const jump = inView ? ` data-cv-jump="${uid}-${fileIndex.get(loc.file)}" data-line="${Number((evLines[0] && evLines[0].line) || loc.line) || 1}" title="Show in code"` : '';
     const path = Array.isArray(d.path) && d.path.length ? d.path.join(' → ') + (d.sink ? ` → ${d.sink}` : '') : '';
-    const scoreNote = e.effective_score < e.raw_score
-      ? `score ${e.raw_score.toFixed(2)} → <strong>${e.effective_score.toFixed(2)}</strong> (capped: no proven data flow)`
-      : `score <strong>${e.effective_score.toFixed(2)}</strong>${e.corroborated_by ? (String(e.corroborated_by).startsWith('sha256:') ? ' · confirmed by a taint analyzer' : ` · ${escapeHtml(e.corroborated_by).replace('_', ' ')}`) : ''}`;
-    const color = e.effective_score >= 0.75 ? '#ef4444' : '#f59e0b';
-    return `<div class="mcs-evidence-card" style="border-left-color:${color};">
+    const level = e.effective_score >= 0.75 ? 'fail' : 'review';
+    return `<div class="mcs-evidence-card mcs-ev-${level}${inView ? ' mcs-ev-jump' : ''}"${jump}>
       <div style="display:flex;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
-        <strong style="color:${color};">${escapeHtml(THREAT_LABEL[e.threat] || e.threat)}</strong>
-        <span style="font-size:0.78rem;color:var(--text-3);">${escapeHtml(f.analyzerName || e.slot)} · ${scoreNote}</span>
+        <strong>${escapeHtml(THREAT_LABEL[e.threat] || e.threat)}</strong>
+        <span style="font-size:0.78rem;color:var(--text-3);">${escapeHtml(f.analyzerName || e.slot)} · ${evidenceScoreNote(e)}</span>
       </div>
-      <div style="font-size:0.8rem;color:var(--text-2);margin:0.3rem 0;">${where}</div>
+      <div style="font-size:0.8rem;color:var(--text-2);margin:0.3rem 0;">${where}${inView ? ' <span class="mcs-ev-goto">show in code →</span>' : ''}</div>
       ${lines ? `<pre class="mcs-evidence-code">${lines}</pre>` : ''}
       ${path ? `<div style="font-size:0.78rem;color:var(--text-3);">Taint path: <code>${escapeHtml(path)}</code></div>` : ''}
       ${f.summary && !path ? `<div style="font-size:0.78rem;color:var(--text-3);">${escapeHtml(f.summary)}</div>` : ''}
     </div>`;
   }).join('');
-  return `<div class="mcs-evidence">
-    <div class="mcs-evidence-title">Why this verdict</div>
-    ${rules ? `<ul class="mcs-evidence-rules">${rules}</ul>` : ''}
+  const left = `${rules ? `<ul class="mcs-evidence-rules">${rules}</ul>` : ''}
     ${cards}
     ${counted.length > 8 ? `<div style="font-size:0.78rem;color:var(--text-3);">… and ${counted.length - 8} more finding(s).</div>` : ''}
-    ${evidenceOnly ? `<div style="font-size:0.78rem;color:var(--text-3);margin-top:0.4rem;">${evidenceOnly} lower-score finding(s) kept as evidence only (they did not change the verdict).</div>` : ''}
+    ${evidenceOnly ? `<div style="font-size:0.78rem;color:var(--text-3);margin-top:0.4rem;">${evidenceOnly} lower-score finding(s) kept as evidence only (they did not change the verdict).</div>` : ''}`;
+  return `<div class="mcs-evidence">
+    <div class="mcs-evidence-title">Why this verdict</div>
+    ${truth}
+    ${files.length ? `<div class="mcs-ev-split"><div class="mcs-ev-left">${left}</div><div class="mcs-ev-right">${renderCodeView(files, uid)}</div></div>` : left}
   </div>`;
 }
 window.renderVerdictEvidence = renderVerdictEvidence;
+
+// Code view behaviour, delegated so it works wherever the panel is inserted:
+// file tabs, "show in code" on a finding card, and scrolling each new view to
+// its first flagged line.
+(function codeViewBehaviour() {
+  const showFile = (key) => {
+    const file = document.querySelector(`[data-cv-file="${key}"]`);
+    if (!file) return null;
+    const view = file.closest('.mcs-codeview');
+    view.querySelectorAll('.mcs-cv-file').forEach(el => { el.hidden = el !== file; });
+    view.querySelectorAll('.mcs-cv-tab').forEach(el => el.classList.toggle('active', el.dataset.cvTab === key));
+    return file;
+  };
+  const scrollToLine = (file, line, flash) => {
+    const box = file.querySelector('.mcs-cv-scroll');
+    const row = file.querySelector(`.mcs-cv-row[data-line="${line}"]`);
+    if (!box || !row) return;
+    // rows are positioned relative to the scroll box (position: relative)
+    box.scrollTop = Math.max(0, row.offsetTop - box.clientHeight / 3);
+    if (flash) { row.classList.remove('mcs-cv-flash'); void row.offsetWidth; row.classList.add('mcs-cv-flash'); }
+  };
+  const firstMark = file => file.querySelector('.mcs-cv-row.mcs-cv-flag, .mcs-cv-row.mcs-cv-review');
+  document.addEventListener('click', ev => {
+    const tab = ev.target.closest('[data-cv-tab]');
+    if (tab) {
+      const file = showFile(tab.dataset.cvTab);
+      const m = file && firstMark(file);
+      if (m) scrollToLine(file, m.dataset.line, false);
+      return;
+    }
+    const card = ev.target.closest('[data-cv-jump]');
+    if (card) {
+      const file = showFile(card.dataset.cvJump);
+      if (file) scrollToLine(file, card.dataset.line, true);
+    }
+  });
+  const init = () => document.querySelectorAll('.mcs-codeview:not([data-ready])').forEach(view => {
+    view.dataset.ready = '1';
+    const file = view.querySelector('.mcs-cv-file:not([hidden])');
+    const m = file && firstMark(file);
+    if (m) requestAnimationFrame(() => scrollToLine(file, m.dataset.line, false));
+  });
+  new MutationObserver(init).observe(document.documentElement, { childList: true, subtree: true });
+})();
 
 (function evidenceStyles() {
   if (document.getElementById('mcs-evidence-css')) return;
   const st = document.createElement('style');
   st.id = 'mcs-evidence-css';
   st.textContent = `
-    .mcs-evidence{margin-top:1rem;text-align:left}
+    .mcs-evidence{margin-top:1rem;text-align:left;container-type:inline-size}
     .mcs-evidence-title{font-weight:700;font-size:0.9rem;margin-bottom:0.5rem}
     .mcs-evidence-rules{margin:0 0 0.75rem 1.1rem;padding:0;font-size:0.82rem;line-height:1.55}
-    .mcs-evidence-card{border:1px solid var(--border);border-left:3px solid #f59e0b;border-radius:6px;padding:0.6rem 0.75rem;margin-bottom:0.6rem;background:rgba(127,127,127,0.04)}
+    .mcs-evidence-card{border:1px solid var(--border);border-left:3px solid var(--border);border-radius:6px;padding:0.6rem 0.75rem;margin-bottom:0.5rem;background:transparent}
+    .mcs-ev-fail{border-left-color:#cf222e}
+    .mcs-ev-review{border-left-color:#bf8700}
+    .mcs-ev-jump{cursor:pointer}
+    .mcs-ev-jump:hover{background:rgba(127,127,127,0.06)}
+    .mcs-ev-goto{color:var(--text-3);font-size:0.75rem;white-space:nowrap;text-decoration:underline}
     .mcs-evidence-code{margin:0.35rem 0;padding:0.5rem 0.6rem;background:rgba(0,0,0,0.35);border-radius:4px;font-family:var(--font-mono,monospace);font-size:0.78rem;white-space:pre-wrap;word-break:break-all;color:#e5e7eb}
     .mcs-evidence-ln{display:inline-block;min-width:2.5rem;color:#9ca3af;user-select:none}
+    .mcs-ev-split{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:0.875rem;align-items:start}
+    @container (max-width: 720px){.mcs-ev-split{grid-template-columns:minmax(0,1fr)}}
+    .mcs-codeview{border:1px solid #30363d;border-radius:6px;overflow:hidden;background:#0d1117}
+    .mcs-cv-tabs{display:flex;flex-wrap:wrap;gap:2px;padding:4px 4px 0;background:#161b22;border-bottom:1px solid #30363d}
+    .mcs-cv-tab{font:inherit;font-size:0.75rem;font-family:var(--font-mono,monospace);color:#8b949e;background:transparent;border:1px solid transparent;border-bottom:none;border-radius:5px 5px 0 0;padding:0.3rem 0.6rem;cursor:pointer}
+    .mcs-cv-tab.active{color:#e6edf3;background:#0d1117;border-color:#30363d}
+    .mcs-cv-count{margin-left:0.25rem;color:#8b949e;font-size:0.7rem}
+    .mcs-cv-head{display:flex;justify-content:space-between;gap:0.5rem;padding:0.4rem 0.75rem;background:#161b22;border-bottom:1px solid #30363d;font-size:0.75rem;color:#8b949e}
+    .mcs-cv-head code{color:#e6edf3;font-size:0.75rem;background:transparent;padding:0;border:none}
+    .mcs-cv-scroll{max-height:460px;overflow:auto;position:relative;font-family:var(--font-mono,monospace);font-size:0.76rem;line-height:1.55}
+    .mcs-cv-row{display:flex;min-width:max-content;color:#c9d1d9;box-shadow:inset 3px 0 0 transparent}
+    .mcs-cv-ln{flex:0 0 3.4rem;padding-right:0.9rem;text-align:right;color:#6e7681;user-select:none}
+    .mcs-cv-tx{white-space:pre;tab-size:4;padding-right:1rem}
+    .mcs-cv-flag{background:rgba(248,81,73,0.10);box-shadow:inset 3px 0 0 #f85149}
+    .mcs-cv-flag .mcs-cv-ln{color:#f85149}
+    .mcs-cv-review{background:rgba(210,153,34,0.10);box-shadow:inset 3px 0 0 #d29922}
+    .mcs-cv-review .mcs-cv-ln{color:#d29922}
+    .mcs-cv-note{min-width:max-content;padding:0.2rem 0.75rem 0.3rem 4.3rem;font-family:var(--font,inherit);font-size:0.72rem;line-height:1.5;color:#8b949e;background:#0d1117;border-bottom:1px solid #21262d}
+    .mcs-cv-note strong{color:#c9d1d9;font-weight:600}
+    .mcs-cv-note-flag{box-shadow:inset 3px 0 0 #f85149}
+    .mcs-cv-note-review{box-shadow:inset 3px 0 0 #d29922}
+    .mcs-cv-flash{animation:mcs-cv-flash 1.2s ease-out}
+    @keyframes mcs-cv-flash{0%{background:rgba(248,81,73,0.30)}}
+    .mcs-cv-legend{display:flex;flex-wrap:wrap;gap:1rem;padding:0.4rem 0.75rem;border-top:1px solid #30363d;background:#161b22;font-size:0.7rem;color:#8b949e}
+    .mcs-cv-legend span{display:inline-flex;align-items:center;gap:0.35rem}
+    .mcs-cv-sw{display:inline-block;width:3px;height:0.8rem;background:#30363d}
+    .mcs-cv-sw-flag{background:#f85149}
+    .mcs-cv-sw-review{background:#d29922}
+    .mcs-cv-sw-fix{background:#58a6ff}
+    .mcs-cv-fx{flex:0 0 3px;margin-right:0.6rem}
+    .mcs-cv-fixline .mcs-cv-fx{background:#58a6ff}
+    .mcs-cv-note{padding-left:4.6rem}
+    .mcs-gt{border:1px solid var(--border);border-radius:6px;padding:0.6rem 0.8rem;margin-bottom:0.8rem;font-size:0.8rem;background:rgba(127,127,127,0.04)}
+    .mcs-gt-head{font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-3);margin-bottom:0.4rem}
+    .mcs-gt-row{display:grid;grid-template-columns:4.8rem minmax(0,1fr);gap:0.6rem;padding:0.2rem 0;line-height:1.5;color:var(--text-2)}
+    .mcs-gt-row>span:first-child{color:var(--text-3)}
+    .mcs-gt-row ul{margin:0.25rem 0 0 1rem;padding:0}
+    .mcs-gt-row a{color:var(--accent,#818cf8)}
+    .mcs-gt-ok{color:#1a7f37}
+    .mcs-gt-bad{color:#cf222e}
+    [data-theme="dark"] .mcs-gt-ok{color:#3fb950}
+    [data-theme="dark"] .mcs-gt-bad{color:#f85149}
   `;
   document.head.appendChild(st);
 })();

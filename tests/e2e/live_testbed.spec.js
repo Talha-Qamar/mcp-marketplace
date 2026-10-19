@@ -1,6 +1,7 @@
-// Live demo against the public GitHub testbed: publish a testbed branch through
-// the UI, then a real rug pull (a new commit pushed to `watcher-demo`) is found
-// by the watcher's Poll Now, re-scanned and the listing suspended.
+// Live demo against GitHub: publish a real advisory release through the UI, then
+// a rug pull with real code (mcp-maigret v1.0.12 committed over v1.0.13 on the
+// testbed's `watcher-real` branch) is found by the watcher's Poll Now,
+// re-scanned and the listing suspended.
 // Pushes to the testbed repository, so it only runs with E2E_LIVE_TESTBED=1.
 const { test, expect } = require('@playwright/test');
 const { execFileSync } = require('child_process');
@@ -14,18 +15,22 @@ test.describe('live testbed', () => {
   test.skip(process.env.E2E_LIVE_TESTBED !== '1', 'set E2E_LIVE_TESTBED=1 (pushes to the public testbed repo)');
   test.setTimeout(600_000);
 
-  test('testbed picker: a vulnerable branch is scanned live from GitHub and rejected', async ({ page }) => {
+  test('real-server picker: a known-vulnerable release is scanned live from GitHub and rejected', async ({ page }) => {
     const errors = watchErrors(page);
     await login(page, 'alice');
     await page.goto('/publish');
     await expect(page.locator('#testbed-wrap')).toBeVisible();
-    await page.selectOption('#testbed-select', 'case:cmd-injection-exec-ts');
-    await expect(page.locator('#github-url')).toHaveValue(/mcp-secure-testbed\/tree\/cmd-injection-exec-ts$/);
-    await page.fill('#server-name', `Live TS exec ${Date.now()}`);
+    await page.selectOption('#testbed-select', 'real:BurtTheCoder__mcp-maigret@v1.0.12:vulnerable');
+    await expect(page.locator('#github-url')).toHaveValue(/mcp-maigret\/tree\/v1\.0\.12$/);
+    await page.fill('#server-name', `Live maigret ${Date.now()}`);
     await page.click('#publish-btn');
     const panel = page.locator('#post-verdict-panel');
     await expect(panel).not.toBeEmpty({ timeout: 300_000 });
-    await expect(panel).toContainText(/Rejected|In review/);
+    await expect(panel).toContainText('Rejected');
+    // the external label and the official fix are shown next to the verdict
+    await expect(panel).toContainText('CVE-2026-2130');
+    await expect(panel).toContainText('agrees with the label');
+    await expect(panel).toContainText('The flagged code is the code the official fix changed');
     expect(errors).toEqual([]);
   });
 
@@ -33,7 +38,7 @@ test.describe('live testbed', () => {
     testbed('reset');
     await login(page, 'alice');
     await page.goto('/publish');
-    await page.selectOption('#testbed-select', 'case:watcher-demo');
+    await page.selectOption('#testbed-select', 'case:watcher-real');
     const name = `Live watcher ${Date.now()}`;
     await page.fill('#server-name', name);
     await page.click('#publish-btn');

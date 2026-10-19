@@ -1,11 +1,16 @@
 /**
  * MCP Secure — Demo Seed Data
  * ============================
- * Seeds the three demo servers (weather-tools, db-helper, shell-runner) from
- * the real code in demo_servers/, through the same ingestion path as any
+ * Seeds the catalog with real, published MCP servers (real_demo.json entries
+ * with a `seed` slug: releases labelled by the GitHub Advisory Database),
+ * cloned at their pinned commit through the same ingestion path as any
  * submitted repository, and scans them so the demo is ready on first start.
  *
- * Idempotent. A demo server is re-scanned when its code changed (content
+ * The bundled fixtures in demo_servers/ (DEMO_SERVERS) are test fixtures: they
+ * are seeded only with MCS_SEED_FIXTURES=1 (the automated tests), and are
+ * withdrawn from the catalog otherwise.
+ *
+ * Idempotent. A server is re-scanned when its code changed (content
  * fingerprint differs from the last scan) or when its last scan ran without a
  * required analyzer — e.g. the first boot before Model B was installed.
  */
@@ -16,6 +21,7 @@ const service = require('./service');
 const store = require('./store');
 const { ingest } = require('./ingest');
 const listing = require('./listing');
+const groundTruth = require('./ground_truth');
 
 const DEMO_SERVERS = [
   {
@@ -94,6 +100,35 @@ function demoSource(slug) {
   return { kind: 'local', path: `demo_servers/${slug}` };
 }
 
+const THREAT_TEXT = {
+  command_injection: 'command injection', code_injection: 'code injection', path_traversal: 'path traversal',
+  ssrf: 'SSRF', sql_injection: 'SQL injection', unsafe_deserialization: 'unsafe deserialization',
+};
+
+/** Catalog rows for the real servers marked `seed` in real_demo.json. */
+function realSeedServers() {
+  return groundTruth.servers().filter(s => s.seed).map(s => {
+    const l = s.label;
+    const ids = (l.advisories || []).map(a => `${a.ghsa}${a.cve ? ' / ' + a.cve : ''}`);
+    const threats = (l.threats || []).map(t => THREAT_TEXT[t] || t).join(', ');
+    const what = l.kind === 'vulnerable' ? `Known-vulnerable release (${threats}): ${ids.join(', ')}.`
+      : l.kind === 'patched' ? `Patched release: fixes ${ids.join(', ')}.`
+        : 'Official server with no published advisory.';
+    return {
+      slug: s.seed,
+      name: s.name,
+      description: what.slice(0, 140),
+      long_description: `## ${s.name}\n\nReal MCP server, scanned at a pinned commit: ${s.url}\n\n${what}\n\nLabel source: ${l.source}.${(l.advisories || []).map(a => `\n- [${a.ghsa}](${a.url})${a.cve ? ` (${a.cve})` : ''}: ${a.summary}`).join('')}\n`,
+      language: null,
+      hosting: 'local',
+      version: /^[0-9a-f]{40}$/.test(s.ref) ? s.ref.slice(0, 12) : s.ref,
+      expectedVerdict: (s.measured && s.measured.verdict) || (s.expected === 'PASS' ? 'PASS' : null),
+      source: { kind: 'git', repo_url: s.url, ref: s.ref },
+      githubUrl: s.url,
+    };
+  });
+}
+
 function ensureSystemUser() {
   let user = oneRow(`SELECT id FROM users WHERE username = 'mcs_system'`);
   if (!user) {
@@ -142,9 +177,65 @@ function needsRescan(latest, bundle) {
   if (!latest) return 'no scan yet';
   if (!latest.subject) return 'last scan predates the ingestion pipeline';
   if (latest.subject.content_fingerprint !== bundle.content_fingerprint) return 'code changed';
+  if (!latest.evidence_files) return 'last scan predates the side-by-side code view';
   const missing = (latest.results || []).filter(r => r.required && ['error', 'unavailable'].includes(r.status));
   if (missing.length) return `last scan ran without ${missing.map(r => r.slot).join(', ')}`;
   return null;
+}
+
+async function seedServer(demo, systemUser, secCategory) {
+  const source = demo.source;
+  let server = oneRow(`SELECT id, listing_status FROM servers WHERE slug = ?`, [demo.slug]);
+  const now = new Date().toISOString();
+  if (!server) {
+    const id = uuidv4();
+    runSql(`
+      INSERT INTO servers (id, slug, name, author_id, description, long_description, github_url, language, hosting, license, version, category_id, security_status, is_featured, is_official, source_json, listing_status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unverified', 1, 0, ?, 'pending', ?, ?)
+    `, [id, demo.slug, demo.name, systemUser.id, demo.description, demo.long_description, demo.githubUrl,
+      demo.language, demo.hosting, demo.license || null, demo.version, secCategory.id, JSON.stringify(source), now, now]);
+    runSql(`INSERT INTO server_versions (id, server_id, version, changelog, created_at) VALUES (?, ?, ?, ?, ?)`,
+      [uuidv4(), id, demo.version, 'Initial release', now]);
+    runSql(`UPDATE categories SET server_count = server_count + 1 WHERE id = ?`, [secCategory.id]);
+    server = { id, listing_status: 'pending' };
+    console.log(`[MCS]   Created server '${demo.slug}'`);
+  } else {
+    // Converge rows seeded by older builds (fake github URLs, source held as strings).
+    runSql(`UPDATE servers SET description = ?, long_description = ?, language = ?, github_url = ?, source_json = ? WHERE id = ?`,
+      [demo.description, demo.long_description, demo.language, demo.githubUrl, JSON.stringify(source), server.id]);
+  }
+
+  const listingMeta = { name: demo.name, description: demo.description, slug: demo.slug, declared_language: demo.language };
+  const bundle = await ingest({ source, listing: listingMeta });
+  reconcileTools(server.id, bundle);
+  if (!demo.language) {
+    // real servers: the language is what ingestion found
+    const langs = [...new Set(bundle.files.map(f => f.language).filter(Boolean))];
+    runSql(`UPDATE servers SET language = ? WHERE id = ?`, [langs.join(', ') || null, server.id]);
+  }
+
+  const scans = store.getScanRecords(server.id);
+  const why = needsRescan(scans[0], bundle);
+  if (!why) {
+    console.log(`[MCS]   '${demo.slug}' up to date (${scans[0].verdict})`);
+    return;
+  }
+  const version = scans.length > 0 ? scans[0].version + 1 : 1;
+  for (const prev of scans) if (prev.verdict === 'PASS') store.markScanSuperseded(prev.id);
+
+  console.log(`[MCS]   Scanning '${demo.slug}' v${version} (${why})…`);
+  const result = await service.runFullPipeline({
+    serverId: server.id, source, listing: listingMeta, declaredTools: bundle.tools.map(t => ({ name: t.name, description: t.description })),
+  }, version, false);
+  const verdict = result.scanRecord.verdict;
+  const mark = verdict === demo.expectedVerdict ? '✓' : '⚠ MISMATCH';
+  console.log(`[MCS]   ${demo.slug}: ${verdict} (expected ${demo.expectedVerdict}) ${mark}`);
+  if (verdict !== demo.expectedVerdict) {
+    for (const r of result.scanRecord.policy.reasons) console.log(`[MCS]     ↳ ${r.rule}: ${r.message}`);
+  }
+  // Demo servers are re-seeded from scratch semantics: their listing follows
+  // the verdict directly rather than the update rules for listed servers.
+  listing.applyVerdict({ id: server.id, listing_status: 'pending' }, verdict);
 }
 
 async function seedMcpSecure() {
@@ -152,58 +243,27 @@ async function seedMcpSecure() {
   const systemUser = ensureSystemUser();
   const secCategory = ensureSecurityCategory();
 
-  for (const demo of DEMO_SERVERS) {
-    const source = demoSource(demo.slug);
-    let server = oneRow(`SELECT id, listing_status FROM servers WHERE slug = ?`, [demo.slug]);
-    const now = new Date().toISOString();
-    if (!server) {
-      const id = uuidv4();
-      runSql(`
-        INSERT INTO servers (id, slug, name, author_id, description, long_description, github_url, language, hosting, license, version, category_id, security_status, is_featured, is_official, source_json, listing_status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, 'MIT', ?, ?, 'unverified', 1, 0, ?, 'pending', ?, ?)
-      `, [id, demo.slug, demo.name, systemUser.id, demo.description, demo.long_description,
-        demo.language, demo.hosting, demo.version, secCategory.id, JSON.stringify(source), now, now]);
-      runSql(`INSERT INTO server_versions (id, server_id, version, changelog, created_at) VALUES (?, ?, ?, ?, ?)`,
-        [uuidv4(), id, demo.version, 'Initial release', now]);
-      runSql(`UPDATE categories SET server_count = server_count + 1 WHERE id = ?`, [secCategory.id]);
-      server = { id, listing_status: 'pending' };
-      console.log(`[MCS]   Created server '${demo.slug}'`);
-    } else {
-      // Converge rows seeded by older builds (fake github URLs, source held as strings).
-      runSql(`UPDATE servers SET description = ?, long_description = ?, language = ?, github_url = NULL, source_json = ? WHERE id = ?`,
-        [demo.description, demo.long_description, demo.language, JSON.stringify(source), server.id]);
+  const fixtures = process.env.MCS_SEED_FIXTURES === '1';
+  const servers = fixtures
+    ? DEMO_SERVERS.map(d => ({ ...d, source: demoSource(d.slug), githubUrl: null, license: 'MIT' }))
+    : realSeedServers();
+  if (!fixtures) {
+    // fixture rows from older builds leave the catalog (their scan records stay in the log)
+    for (const d of DEMO_SERVERS) {
+      runSql(`UPDATE servers SET listing_status = 'withdrawn' WHERE slug = ? AND author_id = ? AND listing_status != 'withdrawn'`, [d.slug, systemUser.id]);
     }
+  }
 
-    const listingMeta = { name: demo.name, description: demo.description, slug: demo.slug, declared_language: demo.language };
-    const bundle = await ingest({ source, listing: listingMeta });
-    reconcileTools(server.id, bundle);
-
-    const scans = store.getScanRecords(server.id);
-    const why = needsRescan(scans[0], bundle);
-    if (!why) {
-      console.log(`[MCS]   '${demo.slug}' up to date (${scans[0].verdict})`);
-      continue;
+  for (const demo of servers) {
+    try {
+      await seedServer(demo, systemUser, secCategory);
+    } catch (e) {
+      console.warn(`[MCS]   Could not seed '${demo.slug}': ${e.message}`);
     }
-    const version = scans.length > 0 ? scans[0].version + 1 : 1;
-    for (const prev of scans) if (prev.verdict === 'PASS') store.markScanSuperseded(prev.id);
-
-    console.log(`[MCS]   Scanning '${demo.slug}' v${version} (${why})…`);
-    const result = await service.runFullPipeline({
-      serverId: server.id, source, listing: listingMeta, declaredTools: bundle.tools.map(t => ({ name: t.name, description: t.description })),
-    }, version, false);
-    const verdict = result.scanRecord.verdict;
-    const mark = verdict === demo.expectedVerdict ? '✓' : '⚠ MISMATCH';
-    console.log(`[MCS]   ${demo.slug}: ${verdict} (expected ${demo.expectedVerdict}) ${mark}`);
-    if (verdict !== demo.expectedVerdict) {
-      for (const r of result.scanRecord.policy.reasons) console.log(`[MCS]     ↳ ${r.rule}: ${r.message}`);
-    }
-    // Demo servers are re-seeded from scratch semantics: their listing follows
-    // the verdict directly rather than the update rules for listed servers.
-    listing.applyVerdict({ id: server.id, listing_status: 'pending' }, verdict);
   }
 
   const weather = oneRow(`SELECT id FROM servers WHERE slug = 'weather-tools'`);
-  if (weather && !store.getWatcherRow(weather.id)) {
+  if (fixtures && weather && !store.getWatcherRow(weather.id)) {
     const latest = store.getScanRecords(weather.id)[0];
     if (latest && latest.subject) {
       store.upsertWatcherRow({

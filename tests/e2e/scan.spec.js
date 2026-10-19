@@ -2,16 +2,17 @@ const { test, expect } = require('@playwright/test');
 const { watchErrors } = require('./helpers');
 const { policyVersion } = require('../../src/mcpsecure/ruleset.json');
 
-for (const [slug, pick, verdict, analyzerText] of [
-  ['weather-tools', '#pick-weather', 'PASS', 'AST taint analyzer'],
-  ['db-helper', '#pick-dbhelper', 'PASS', 'Model B'],
-  ['docs-helper', '#pick-docshelper', 'REVIEW', 'AST taint analyzer'],
-  ['shell-runner', '#pick-shell', 'FAIL', 'AST taint analyzer'],
+// The E2E server seeds the bundled fixtures (MCS_SEED_FIXTURES=1, no network).
+for (const [slug, verdict, analyzerText] of [
+  ['weather-tools', 'PASS', 'AST taint analyzer'],
+  ['db-helper', 'PASS', 'Model B'],
+  ['docs-helper', 'REVIEW', 'AST taint analyzer'],
+  ['shell-runner', 'FAIL', 'AST taint analyzer'],
 ]) {
   test(`scan page: ${slug} streams live stages and ends in ${verdict}`, async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto('/scan');
-    await page.click(pick);
+    await page.fill('#server-slug-input', slug);
     await page.click('#scan-btn');
 
     const live = page.locator('#mcs-live-list');
@@ -26,7 +27,7 @@ for (const [slug, pick, verdict, analyzerText] of [
 
 test('scan page: the code analyzers are real, and Model A is not part of this iteration', async ({ page }) => {
   await page.goto('/scan');
-  await page.click('#pick-weather');
+  await page.fill('#server-slug-input', 'weather-tools');
   await page.click('#scan-btn');
   await expect(page.locator('#verdict-content')).toContainText('PASS', { timeout: 120_000 });
   const ast = page.locator('.mcs-analyzer-card', { hasText: 'AST taint analyzer' });
