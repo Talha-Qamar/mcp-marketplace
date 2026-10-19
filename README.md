@@ -9,7 +9,7 @@ The design is in [spec/PIPELINE_SPEC.md](spec/PIPELINE_SPEC.md). [README-POC.md]
 covers the demo flow and what is real versus simulated.
 **[MID1_REPORT.md](MID1_REPORT.md)** has the Mid 1 results: dataset, Model B training and
 scores, the taint analyzers, the policy, and the real-world evaluation.
-**[MODEL_B_AND_DEMO_REPORT.md](MODEL_B_AND_DEMO_REPORT.md)** explains Model B end to end (data
+**[MODEL_B_REPORT.md](MODEL_B_REPORT.md)** explains Model B end to end (data
 sources, labelling, balancing, training, testing, how it runs in the marketplace) and the
 real-server demo: 17 published MCP servers labelled by the GitHub Advisory Database, with the
 measured verdicts and the questions to expect.

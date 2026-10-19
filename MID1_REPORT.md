@@ -64,7 +64,7 @@ Without the Model B venv the app runs, but the policy refuses to PASS anything (
 | `node eval/replay.js <run> [--md]` | Re-decide a stored run under several rulesets in seconds |
 
 **Demo flow** (updated 19 Oct 2026: the demo now uses only real MCP servers labelled by the GitHub
-Advisory Database; see [MODEL_B_AND_DEMO_REPORT.md](MODEL_B_AND_DEMO_REPORT.md) §9): `/scan` (seeded
+Advisory Database; see [MODEL_B_REPORT.md](MODEL_B_REPORT.md) §9): `/scan` (seeded
 real servers: mcp-maigret v1.0.12 FAIL, v1.0.13 PASS, the official git server 2025.11.25 REVIEW, the
 official time server PASS; every result shows the advisory label, whether the verdict agrees, and the
 flagged code next to the lines the official fix changed) → `/publish` as alice, pick one of the 17 real
