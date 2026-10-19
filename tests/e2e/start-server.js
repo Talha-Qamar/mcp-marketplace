@@ -6,7 +6,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcs-e2e-'));
-const env = { ...process.env, MCS_DB_PATH: path.join(dir, 'e2e.db'), SESSION_SECRET: 'e2e', PORT: process.env.E2E_PORT || '3100' };
+const env = { ...process.env, MCS_DB_PATH: path.join(dir, 'e2e.db'), SESSION_SECRET: 'e2e', MCS_SEED_FIXTURES: '1', PORT: process.env.E2E_PORT || '3100' };
 
 execFileSync(process.execPath, [path.join(ROOT, 'database', 'seed.js')], { env, stdio: 'inherit' });
 const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env, stdio: 'inherit' });

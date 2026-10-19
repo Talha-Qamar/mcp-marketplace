@@ -53,6 +53,12 @@ router.get('/config', (req, res) => {
   res.json({ demoMode: DEMO_MODE, testbedRepo: TESTBED_REPO });
 });
 
+// Real MCP servers for the demo and their external labels (GitHub Advisory
+// Database); see scripts/build_real_demo.js and scripts/verify_real_demo.js.
+router.get('/real-demo', (req, res) => {
+  res.json(require('../mcpsecure/ground_truth').servers().map(({ fix_changed_lines, ...s }) => s));
+});
+
 // ─── Public key endpoint (needed by client-side verify) ────────────────────────
 router.get('/pubkey', (req, res) => {
   try {

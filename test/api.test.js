@@ -45,7 +45,7 @@ test('marketplace API: scan stream, gate, supersede, admin decision', { skip: !H
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcs-api-'));
   const server = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(PORT), MCS_DB_PATH: path.join(dir, 'test.db'), SESSION_SECRET: 'test' },
+    env: { ...process.env, PORT: String(PORT), MCS_DB_PATH: path.join(dir, 'test.db'), SESSION_SECRET: 'test', MCS_SEED_FIXTURES: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';

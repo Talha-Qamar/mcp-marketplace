@@ -1,9 +1,17 @@
 const { test, expect } = require('@playwright/test');
 const { login, watchErrors, waitForSubmission } = require('./helpers');
 
+// The bundled demo servers (demo_servers/), entered as a demo: source.
+const DEMO = { pass: 'weather-tools', review: 'docs-helper', fail: 'shell-runner' };
+
+async function fillDemo(page, preset) {
+  await page.fill('#github-url', `demo:${DEMO[preset]}`);
+  await page.fill('#description', `E2E ${preset} demo server`);
+}
+
 async function publishPreset(page, preset, name) {
   await page.goto('/publish');
-  await page.evaluate(p => window.fillPreset(p), preset);
+  await fillDemo(page, preset);
   await page.fill('#server-name', name);
   await page.click('#publish-btn');
   await expect(page.locator('#post-verdict-panel')).not.toBeEmpty({ timeout: 150_000 });
@@ -13,7 +21,8 @@ async function publishPreset(page, preset, name) {
 test('publishing requires a login', async ({ page }) => {
   await page.request.post('/api/auth/logout');
   await page.goto('/publish');
-  await page.evaluate(() => window.fillPreset('pass'));
+  await fillDemo(page, 'pass');
+  await page.fill('#server-name', 'E2E logged out');
   page.once('dialog', d => d.accept());
   await page.click('#publish-btn');
   await expect(page).toHaveURL(/\/login/);
@@ -36,6 +45,9 @@ test('FAIL preset: rejected and never listed', async ({ page }) => {
   const name = `E2E Shell ${Date.now()}`;
   const panel = await publishPreset(page, 'fail', name);
   await expect(panel).toContainText('Rejected');
+  // side-by-side code view: the flagged sink lines are red, the rest green
+  await expect(panel.locator('.mcs-codeview .mcs-cv-row.mcs-cv-flag').first()).toContainText('os.system');
+  await expect(panel.locator('.mcs-codeview .mcs-cv-row.mcs-cv-plain').first()).toBeVisible();
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const catalog = await (await page.request.get('/api/servers?limit=200&sort=newest')).json();
   expect(catalog.servers.map(s => s.slug)).not.toContain(slug);
@@ -63,6 +75,7 @@ test('REVIEW preset → admin queue → note required → approve → listed', a
   // the reviewer sees why: the rule and its evidence
   await expect(card).toContainText('Why this verdict');
   await expect(card).toContainText('built at runtime');
+  await expect(card.locator('.mcs-codeview .mcs-cv-row.mcs-cv-review')).toHaveCount(1);
 
   // approving without a note is refused
   let dialog = '';

@@ -1784,14 +1784,15 @@ pre code { background: none; padding: 0; }
 
 /* ── Final Verdict Card ── */
 .mcs-final-card {
-  padding: 1.75rem; border-radius: var(--r-lg); margin-top: 1rem;
-  display: flex; flex-direction: column; align-items: center; gap: 1.25rem; text-align: center;
-  border: 1px solid;
+  padding: 0.9rem 1.25rem; border-radius: var(--r-lg); margin-top: 1rem;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem;
+  border: 1px solid var(--border);
 }
 .mcs-final-pass   { border-color: rgba(52,211,153,0.25);  background: rgba(52,211,153,0.04);  }
 .mcs-final-review { border-color: rgba(251,191,36,0.25);  background: rgba(251,191,36,0.04);  }
 .mcs-final-fail   { border-color: rgba(248,113,113,0.25); background: rgba(248,113,113,0.04); }
-.mcs-final-meta   { display: flex; flex-wrap: wrap; gap: 1.5rem; justify-content: center; color: var(--text-2); font-size: 0.875rem; }
+.mcs-final-meta   { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: center; color: var(--text-2); font-size: 0.85rem; }
+.mcs-final-meta strong { color: var(--text-1); font-weight: 600; }
 .mcs-reject-card  {
   padding: 0.625rem 1.25rem; background: rgba(248,113,113,0.08);
   border: 1px solid rgba(248,113,113,0.2); border-radius: var(--r-md);
