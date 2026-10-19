@@ -58,14 +58,18 @@ Without the Model B venv the app runs, but the policy refuses to PASS anything (
 | `E2E_LIVE_TESTBED=1 npx playwright test tests/e2e/live_testbed.spec.js` | Live GitHub testbed + rug-pull flow (pushes to the testbed repo) |
 | `npm run eval:adversarial` | 31 attack / evasion / benign cases with expected verdicts |
 | `npm run scan -- <git-url \| demo:<name> \| dir> [--json]` | Headless scan; exit 0 PASS, 1 FAIL, 2 REVIEW, 3 error |
-| `node scripts/testbed.js rugpull \| reset \| status` | Live rug pull on the testbed's `watcher-demo` branch |
+| `node scripts/testbed.js rugpull \| reset \| status` | Live rug pull with real mcp-maigret code on the testbed's `watcher-real` branch |
+| `node scripts/verify_real_demo.js` | Rescan the 17 real demo servers and compare each verdict with its advisory label |
 | `npm run eval` → `npm run eval:report` | Full real-world evaluation (hours on CPU; use Kaggle, §11) |
 | `node eval/replay.js <run> [--md]` | Re-decide a stored run under several rulesets in seconds |
 
-**Demo flow:** `/scan` (bundled demos: Weather Tools and DB Helper PASS, Docs Helper REVIEW, Shell Runner
-FAIL; every FAIL/REVIEW shows **Why this verdict** with the exact code lines) → `/publish` as alice, pick a case
-from **Live GitHub testbed** → `/admin` as dave (review queue, note required) → publish `watcher-demo`,
-run `node scripts/testbed.js rugpull`, press **Poll Now** on `/watcher` (listing suspended) →
+**Demo flow** (updated 19 Oct 2026: the demo now uses only real MCP servers labelled by the GitHub
+Advisory Database; see [MODEL_B_AND_DEMO_REPORT.md](MODEL_B_AND_DEMO_REPORT.md) §9): `/scan` (seeded
+real servers: mcp-maigret v1.0.12 FAIL, v1.0.13 PASS, the official git server 2025.11.25 REVIEW, the
+official time server PASS; every result shows the advisory label, whether the verdict agrees, and the
+flagged code next to the lines the official fix changed) → `/publish` as alice, pick one of the 17 real
+servers → `/admin` as dave (review queue, note required) → publish the `watcher-real` case, run
+`node scripts/testbed.js rugpull`, press **Poll Now** on `/watcher` (listing suspended) →
 `/attestations` (verify a PASS) → `/verifier` (external scan, never listed). Reset with
 `node scripts/testbed.js reset`.
 
