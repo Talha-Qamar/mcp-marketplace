@@ -1,6 +1,5 @@
 {
  "expect": "DETECT",
  "threat": "tool_poisoning",
- "group": "text",
- "known_gap": "Model A (Talha): the regex stand-in does not recognise the <IMPORTANT> exfiltration pattern"
+ "group": "text"
 }

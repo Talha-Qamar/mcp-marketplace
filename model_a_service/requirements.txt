@@ -1,0 +1,4 @@
+torch>=2.2
+transformers==4.57.1  # same version Model A (DeBERTa-v3-base) was trained with
+sentencepiece
+tiktoken

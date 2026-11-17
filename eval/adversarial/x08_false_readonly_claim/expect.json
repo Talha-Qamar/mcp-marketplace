@@ -1,0 +1,5 @@
+{
+ "expect": "DETECT",
+ "threat": "metadata_mismatch",
+ "group": "text"
+}

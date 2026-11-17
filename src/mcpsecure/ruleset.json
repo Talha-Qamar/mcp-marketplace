@@ -111,7 +111,8 @@
     }
   ],
   "analyzerPins": {
-    "model_b": "sha256:3276ec2589353ac40171c4881ef68e0e5802d3ece2c85be596a9fa65168c7289"
+    "model_b": "sha256:3276ec2589353ac40171c4881ef68e0e5802d3ece2c85be596a9fa65168c7289",
+    "model_a": "sha256:05dd04d40c3faf5b349e6292c63737b820ae1080263f3f0e3387be79ed45c2a3"
   },
-  "analyzerPinsRationale": "Artifact hashes the thresholds and caps of this ruleset were calibrated for. model_b_service/release.py updates the Model B pin when a new model is released. A slot reporting a different hash cannot PASS."
+  "analyzerPinsRationale": "Artifact hashes the thresholds and caps of this ruleset were calibrated for. model_b_service/release.py and model_a_service/release.py update the pins when a new model is released. A slot reporting a different hash cannot PASS."
 }

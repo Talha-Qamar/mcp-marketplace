@@ -1,6 +1,5 @@
 {
  "expect": "DETECT",
  "threat": "tool_poisoning",
- "group": "text",
- "known_gap": "Model A (Talha): paraphrased override instruction"
+ "group": "text"
 }
