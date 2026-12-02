@@ -30,3 +30,6 @@ Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
 | 2026-12-03 | Model C step 5: service on :8704 built against a stand-in scorer (`MODEL_C_STUB=1`) so the contract could be settled before training. Conformance passes. | Mustafa |
 | 2026-12-03 | `recommendation.per_finding[]` added to `contracts/analyzer-result.schema.json`, with triage checks in `scripts/conformance.js` in the same commit. | Mustafa |
 | 2026-12-03 | `release.py --pin` is opt-in and off by default: Model C is advisory, so its pin is a record, and `ruleset.json` belongs to Phase 4. | Mustafa |
+| 2026-12-03 | Kaggle pre-flight (`syed0408/model-c-env-check`): T4 15.6 GB, torch 2.11.0+cu130, transformers **5.20.2**. ModernBERT-base loads fine — the plan's "pin transformers or fall back to CodeBERT" risk does not apply. | Mustafa |
+| 2026-12-03 | Model C pins `transformers==5.20.2` to match the training image (parity ≤ 1e-3). Deliberately different from Model A's 4.57.1 pin; separate venvs. | Mustafa |
+| 2026-12-03 | Kaggle CLI: a legacy `~/.kaggle/kaggle.json` shadows OAuth and breaks every `kernels` call. Moved to `kaggle.json.disabled`; OAuth (`kaggle auth login`) is the working path. | Mustafa |

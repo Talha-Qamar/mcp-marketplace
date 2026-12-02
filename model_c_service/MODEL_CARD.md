@@ -9,10 +9,11 @@
 | | |
 |---|---|
 | Version | `model-c-v1` (pending) |
-| Backbone | `answerdotai/ModernBERT-base`; fallback `microsoft/codebert-base` |
+| Backbone | `answerdotai/ModernBERT-base` (149.6M params) — **verified loading on the Kaggle T4 image**, 2026-12-03, transformers 5.20.2; fallback `microsoft/codebert-base` (124.6M) also loads |
 | Task | binary: is this analyzer finding a true positive? |
 | Head | one sigmoid, threat supplied as a prefix token |
 | Serving | `model_c_service/`, port 8704, CPU, deterministic |
+| Training env | Kaggle T4, 15.6 GB; torch 2.11.0+cu130, transformers 5.20.2 (measured by the `model-c-env-check` kernel, 2026-12-03) |
 | Artifact hash | PENDING (`python model_c.py hash` after release) |
 | Weights | PENDING — Kaggle output, sha256 recorded in `README.md` (Weights) |
 | Training code | `training/model_c/` |
