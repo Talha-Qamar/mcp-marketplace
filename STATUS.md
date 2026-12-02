@@ -33,3 +33,5 @@ Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
 | 2026-12-03 | Kaggle pre-flight (`syed0408/model-c-env-check`): T4 15.6 GB, torch 2.11.0+cu130, transformers **5.20.2**. ModernBERT-base loads fine — the plan's "pin transformers or fall back to CodeBERT" risk does not apply. | Mustafa |
 | 2026-12-03 | Model C pins `transformers==5.20.2` to match the training image (parity ≤ 1e-3). Deliberately different from Model A's 4.57.1 pin; separate venvs. | Mustafa |
 | 2026-12-03 | Kaggle CLI: a legacy `~/.kaggle/kaggle.json` shadows OAuth and breaks every `kernels` call. Moved to `kaggle.json.disabled`; OAuth (`kaggle auth login`) is the working path. | Mustafa |
+| 2026-12-03 | `MUSTAFA_FINAL1_HANDOFF.md` (30 Nov) specifies Model C as a prompted local LLM agent. **Superseded** by `handoff/MODEL_C_BRIEF.md` (3 Dec): trained classifier. Its still-valid Phase 3a material kept in `training/model_c/NOTES_phase3a.md`. | Mustafa |
+| 2026-12-03 | Model C's rationale now names the file/tool a reviewer must inspect by hand on a coverage-gap REVIEW, not just that a gap exists (`build_manual_checks`). | Mustafa |

@@ -78,8 +78,9 @@ def make_handlers(m):
                 "p": p,
             })
 
-        rec = model_c.recommend(per_finding, idless_review=idless,
-                                unscorable=unscorable, version=m.version)
+        rec = model_c.recommend(per_finding, idless_review=idless, unscorable=unscorable,
+                                version=m.version,
+                                manual_checks=model_c.build_manual_checks(context, bundle, unscorable))
         if is_stub:
             rec["rationale"] = STUB_NOTE + "\n" + rec["rationale"]
 

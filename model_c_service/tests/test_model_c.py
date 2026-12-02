@@ -337,5 +337,80 @@ class TestNeverChangesAVerdict(unittest.TestCase):
             self.assertEqual(out["findings"], [])
 
 
+class TestManualChecks(unittest.TestCase):
+    """A coverage-gap REVIEW is the case Model C can least afford to be vague about: it cannot
+    clear it, so naming the exact file or tool is the only useful thing it can say."""
+
+    def test_idless_reason_message_is_quoted(self):
+        ctx = {"reasons": [{"rule": "insufficient_coverage", "verdict": "REVIEW",
+                            "message": "only 3 of 40 files analysed", "finding_ids": []}]}
+        checks = model_c.build_manual_checks(ctx, BUNDLE)
+        self.assertTrue(any("only 3 of 40 files analysed" in c for c in checks))
+
+    def test_idless_reason_without_a_message_still_names_the_rule(self):
+        ctx = {"reasons": [{"rule": "no_tools_discovered", "verdict": "REVIEW", "finding_ids": []}]}
+        self.assertTrue(any("no_tools_discovered" in c
+                            for c in model_c.build_manual_checks(ctx, BUNDLE)))
+
+    def test_skipped_files_are_named(self):
+        bundle = dict(BUNDLE, coverage={"tool_discovery": "partial", "notes": [],
+                                        "skipped_code": [{"path": "src/big.py", "reason": "too large"}]})
+        checks = model_c.build_manual_checks({"reasons": []}, bundle)
+        self.assertTrue(any("src/big.py" in c and "too large" in c for c in checks))
+
+    def test_runtime_descriptions_name_the_tool_not_its_id(self):
+        bundle = dict(BUNDLE, coverage={"tool_discovery": "full", "notes": [],
+                                        "unresolved_descriptions": ["t1"]})
+        checks = model_c.build_manual_checks({"reasons": []}, bundle)
+        self.assertTrue(any("run_cmd" in c for c in checks), checks)
+
+    def test_unknown_tool_id_falls_back_to_the_id(self):
+        bundle = dict(BUNDLE, coverage={"tool_discovery": "full", "notes": [],
+                                        "unresolved_descriptions": ["ghost"]})
+        self.assertTrue(any("ghost" in c for c in model_c.build_manual_checks({"reasons": []}, bundle)))
+
+    def test_unscorable_findings_are_named(self):
+        checks = model_c.build_manual_checks({"reasons": []}, BUNDLE, unscorable=[fid(7)])
+        self.assertTrue(any("not sent to this service" in c for c in checks))
+
+    def test_reasons_that_cited_findings_are_not_manual_checks(self):
+        """Those are exactly the ones Model C did score, so they need no hand inspection."""
+        ctx = {"reasons": [{"rule": "score_threshold", "verdict": "REVIEW",
+                            "message": "over threshold", "finding_ids": [fid(1)]}]}
+        self.assertEqual(model_c.build_manual_checks(ctx, BUNDLE), [])
+
+    def test_non_review_reasons_are_ignored(self):
+        ctx = {"reasons": [{"rule": "x", "verdict": None, "message": "evidence only",
+                            "finding_ids": []}]}
+        self.assertEqual(model_c.build_manual_checks(ctx, BUNDLE), [])
+
+    def test_deduplicated_and_ordered(self):
+        ctx = {"reasons": [{"rule": "a", "verdict": "REVIEW", "message": "same", "finding_ids": []},
+                           {"rule": "a", "verdict": "REVIEW", "message": "same", "finding_ids": []}]}
+        self.assertEqual(len(model_c.build_manual_checks(ctx, BUNDLE)), 1)
+
+    def test_they_reach_the_rationale(self):
+        r = model_c.recommend([], idless_review=True, manual_checks=["src/big.py was not analysed"])
+        self.assertIn("check by hand: src/big.py was not analysed", r["rationale"])
+
+    def test_they_do_not_change_the_decision(self):
+        """Naming what to inspect is presentation; the rule is unchanged."""
+        a = model_c.recommend([pf(1, "reject", 0.01)], idless_review=False)
+        b = model_c.recommend([pf(1, "reject", 0.01)], idless_review=False, manual_checks=["x"])
+        self.assertEqual(a["decision"], b["decision"])
+
+    def test_service_surfaces_them_end_to_end(self):
+        _, _, analyze = serve.make_handlers(model_c.StubScorer())
+        bundle = dict(BUNDLE, coverage={"tool_discovery": "partial", "notes": [],
+                                        "skipped_code": [{"path": "src/big.py", "reason": "too large"}]})
+        ctx = {"verdict": "REVIEW",
+               "reasons": [{"rule": "insufficient_coverage", "verdict": "REVIEW",
+                            "message": "only 3 of 40 files analysed", "finding_ids": []}],
+               "findings": []}
+        out = analyze(bundle, ctx)
+        self.assertEqual(out["recommendation"]["decision"], "uncertain")
+        self.assertIn("src/big.py", out["recommendation"]["rationale"])
+
+
 if __name__ == "__main__":
     unittest.main()

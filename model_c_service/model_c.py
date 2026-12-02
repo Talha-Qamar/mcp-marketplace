@@ -99,7 +99,7 @@ def _abbrev(finding_id):
     return finding_id[:23] + "…" if len(finding_id) > 24 else finding_id
 
 
-def recommend(per_finding, idless_review, unscorable=(), version="model-c"):
+def recommend(per_finding, idless_review, unscorable=(), version="model-c", manual_checks=()):
     """The server-level advisory.
 
     per_finding    [{finding_id, slot, threat, decision, p, severity}] for the findings that drove
@@ -107,6 +107,10 @@ def recommend(per_finding, idless_review, unscorable=(), version="model-c"):
                    policy produced, not from anything the model saw (anti-bias rule 1).
     idless_review  True if any REVIEW reason carried no finding ids.
     unscorable     ids that drove REVIEW but had no matching finding in the context.
+    manual_checks  specific things a human must look at by hand, already phrased for the reviewer
+                   ("src/x.py was not analysed", "tool 'y' builds its description at runtime").
+                   Saying only that a coverage gap exists wastes the reviewer's time; naming the
+                   file or tool is the whole value of an `uncertain`.
     """
     confirmed_serious = [f for f in per_finding if f["decision"] == CONFIRM
                          and SEVERITY_RANK.get(f.get("severity"), 0) >= SEVERITY_RANK[MIN_REJECT_SEVERITY]]
@@ -142,6 +146,8 @@ def recommend(per_finding, idless_review, unscorable=(), version="model-c"):
     if idless_review:
         lines.append("REVIEW was also raised without a finding (coverage, unavailable analyzer or "
                      "runtime-built description); a finding-level model cannot clear that.")
+    for c in manual_checks:
+        lines.append("check by hand: %s" % c)
     lines.append("decision: %s -- %s." % (decision, why))
     lines.append("Advisory only: this never changes the PASS/REVIEW/FAIL verdict.")
 
@@ -153,6 +159,43 @@ def recommend(per_finding, idless_review, unscorable=(), version="model-c"):
                          "threat": f["threat"], "decision": f["decision"], "p": round(float(f["p"]), 6)}
                         for f in per_finding],
     }
+
+
+def build_manual_checks(context, bundle, unscorable=()):
+    """What a human still has to look at by hand, named precisely.
+
+    A REVIEW raised by a coverage gap is the case Model C can least afford to be vague about: it
+    cannot clear it, so the only useful thing it can do is say exactly which file or tool a person
+    must open. Sources, in order: the policy's own REVIEW reasons that cited no finding, the files
+    ingestion skipped, the tools whose descriptions are built at runtime, and any finding id that
+    drove REVIEW but never reached this service.
+    """
+    checks, seen = [], set()
+
+    def add(text):
+        if text and text not in seen:
+            seen.add(text)
+            checks.append(text)
+
+    for r in (context.get("reasons") or []):
+        if (r.get("verdict") or "").upper() == "REVIEW" and not (r.get("finding_ids") or []):
+            msg = (r.get("message") or "").strip()
+            add("%s (%s)" % (msg, r.get("rule")) if msg else "policy rule '%s'" % r.get("rule"))
+
+    coverage = (bundle or {}).get("coverage") or {}
+    for f in (coverage.get("skipped_code") or []):
+        add("%s was not analysed (%s)" % (f.get("path"), f.get("reason")))
+
+    unresolved = coverage.get("unresolved_descriptions") or []
+    if unresolved:
+        names = {t.get("tool_id"): t.get("name") for t in (bundle or {}).get("tools") or []}
+        for tid in unresolved:
+            add("tool '%s' builds its description at runtime; read the handler" % (names.get(tid) or tid))
+
+    for i in unscorable:
+        add("finding %s drove the REVIEW but was not sent to this service" % _abbrev(i))
+
+    return checks
 
 
 def select_findings(context):
