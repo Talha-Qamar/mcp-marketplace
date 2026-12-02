@@ -26,3 +26,9 @@ Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
 | Date | Decision | By |
 |---|---|---|
 | 2026-12-02 | Phase 0 done: branch cut, `training/` created, baseline in `eval/results/baseline_final1.md`. | lead |
+
+## Final-1 retrains (in progress)
+| model | data | Kaggle kernel | state |
+|---|---|---|---|
+| A v1.2 | `model-a-v12-data` (public sources only, no LLM-generated training rows; see `training/DATASET_SOURCES_final1.md`) | `muhammadtalhaqamar/model-a-v12` | training (pushed 2026-12-02) |
+| B v8.3 | `model-b-v83-data` (eval repos removed, 123 MCP hard negatives, 1,157 twin pairs) | `muhammadtalhaqamar/model-b-v83` | sweep running (pushed 2026-12-02) |
