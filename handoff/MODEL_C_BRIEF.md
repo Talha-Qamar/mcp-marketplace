@@ -86,6 +86,26 @@ Extend `recommendation` in `contracts/analyzer-result.schema.json` with `per_fin
    `requirements.txt`. Deterministic CPU inference. You can build it with a stub scorer while training runs.
    `node scripts/conformance.js --url http://127.0.0.1:8704` must pass.
 
+## Sources Model A and Model B already use (do NOT use them for C's training data)
+Model C must be independent of A and B, so its training data cannot come from their sources.
+
+**Model A v1.2** (Hugging Face datasets, plus everything A v1/v1.1 used: MCPTox, MSB):
+- `Lakera/gandalf_ignore_instructions`, `Lakera/mosscap_prompt_injection`
+- `nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1`
+- `fevziegeyurtsevenler/mcp-tool-poisoning`, `msaleme/mcp-tool-poisoning-fixtures`
+- `automatelab/mcp-servers-tool-catalog`, `AgenticResourceDiscovery/verified-mcp-tools`. These are MCP tool
+  catalogs: **drop every server that appears in them** from C's benign text harvest, not just the identical rows.
+
+**Model B v8.3**: B's 246-repo corpus, its wild repos and `multi_commit_targets.json` (as the plan says),
+plus the 123 MCP hard negatives now in `model-b-v83-data` (`source == "mcp_hardneg"`). B does **not** use
+CVEfixes or CrossVul, so those stay free for C as the plan says.
+
+Your overlap check (repo, commit, hash, 5-gram) should run against A's `model-a-v12-data` and B's
+`model-b-v83-data` Kaggle datasets as well as the older ones. ⛔ If either isn't visible yet, ask Talha.
+
+Use public datasets only. Don't write training examples yourself or with an LLM (PMA is the one exception
+the plan allows: a small hand-written set, reported separately).
+
 ## Rules
 - Never commit weights, `.venv`, `database/marketplace.db`, `database/mcs_key.json`.
 - Locked test sets are scored once, after training; never for training, model choice or thresholds.
