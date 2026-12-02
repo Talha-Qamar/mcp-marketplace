@@ -70,7 +70,8 @@ Extend `recommendation` in `contracts/analyzer-result.schema.json` with `per_fin
 
 1. **`model_c_service/textprep.py` + tests**: (finding, bundle) → input text, shared by training and serving.
    Code: `[THREAT] <class> [KIND] code [TOOL] <name>(params: …) [EVIDENCE] <handler, comments stripped>`,
-   windows 512 / stride 384, max 4. Text: `[THREAT] <class> [KIND] text [TOOL] <name> [EVIDENCE] <description + param descriptions>`.
+   windows **1024 / stride 768, max 4** (ModernBERT; was 512/384, set to fit the CodeBERT fallback, which keeps
+   512/384 if you switch to it). Text: `[THREAT] <class> [KIND] text [TOOL] <name> [EVIDENCE] <description + param descriptions>`.
    Also fix the `model_c_config.json` format: `{version, backbone, max_len, stride, max_windows, temperature, t_c, t_r, threats}`.
 2. **Phase 3a data**: exactly as in the plan (sources, labels, overlap check that fails the build,
    no A-generator text, repo-grouped 3 folds, targets, locked test). Output `training/model_c/data/` + `DATASET_REPORT.md`.
@@ -96,7 +97,8 @@ Model C must be independent of A and B, so its training data cannot come from th
 - `automatelab/mcp-servers-tool-catalog`, `AgenticResourceDiscovery/verified-mcp-tools`. These are MCP tool
   catalogs: **drop every server that appears in them** from C's benign text harvest, not just the identical rows.
 
-**Model B v8.3**: B's 246-repo corpus, its wild repos and `multi_commit_targets.json` (as the plan says),
+**Model B v8.3**: B's 246-repo corpus, its wild repos, every GHSA in any file of `model-b-v8-data` (741; this
+replaces `multi_commit_targets.json`, see Answers below),
 plus the 123 MCP hard negatives now in `model-b-v83-data` (`source == "mcp_hardneg"`). B does **not** use
 CVEfixes or CrossVul, so those stay free for C as the plan says.
 
@@ -119,3 +121,19 @@ the plan allows: a small hand-written set, reported separately).
 - `model_c_service/` serves on :8704, passes its tests, parity and conformance
 - `STATUS.md` Model C row updated
 - `final1/model-c` pushed; tell Talha so he can merge it into `final1/models-abc`
+
+## Answers to Mustafa's questions (Talha, 2026-12-03)
+1. **`run7gpu.jsonl`**: committed as `eval/results/run7gpu.jsonl.gz` (148 scans; `gunzip -k` it, and the
+   `.jsonl` stays gitignored). Use only its REVIEW scans for C's locked test.
+2. **`multi_commit_targets.json`** is lost. It listed 1,357 advisories that B *targeted*, but only the 741 GHSAs
+   in `model-b-v8-data` made it into B's data. The rest never reached B, so B never saw their code. Your
+   741-GHSA exclusion is the right list, as long as it is pulled from **all** files (train_pool, synthetic,
+   test_*, wild_eval). Also exclude the repos of v8.3's `mcp_hardneg` rows (`model-b-v83-data`).
+3. **Windows**: 512 was chosen for the CodeBERT fallback, not on purpose for ModernBERT. Use **1024 / stride 768 /
+   max 4**. On B's functions (about 3.3 chars per token), 85.7% fit in one 512 window, 95.5% fit in one 1024
+   window, and 1024×4 covers over 99%. 2048 adds little (98.8% in one window) and costs T4 memory.
+   Record `max_len`/`stride` in `model_c_config.json` and use the same values in serving and in the parity file.
+4. **Decision rule**: your reading is right. A confirmed finding at severity ≥ medium → `reject`, even if
+   there is also an id-less REVIEW reason such as `insufficient_coverage`. A coverage gap only rules out
+   `approve`. Order: reject > uncertain > approve. The rationale should also list the coverage reason. Add a
+   test for this case.
