@@ -50,3 +50,6 @@ eval/results/*.jsonl
 # Model A weights (715 MB): download per model_a_service/README.md (Weights)
 model_a_service/model_a_v*/
 model_a_service/model_a_v1
+
+# Model C weights: download per model_c_service/README.md (Weights)
+model_c_service/model_c_v*/
