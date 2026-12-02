@@ -13,6 +13,8 @@ scores, the taint analyzers, the policy, and the real-world evaluation.
 sources, labelling, balancing, training, testing, how it runs in the marketplace) and the
 real-server demo: 17 published MCP servers labelled by the GitHub Advisory Database, with the
 measured verdicts and the questions to expect.
+**[STATUS.md](STATUS.md)** lists every model (A, B, C), its service, training code under
+`training/`, weights source, pinned hash and latest report.
 
 ## Setup
 

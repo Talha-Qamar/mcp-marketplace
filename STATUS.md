@@ -1,0 +1,28 @@
+# MCP Secure: model status (Final-1)
+
+Where every model lives, where its weights come from, which hash is pinned, and its latest report.
+Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
+
+| Model | Job | Service (port) | Training code | Weights source | Pinned hash (`ruleset.json → analyzerPins`) | Latest report |
+|---|---|---|---|---|---|---|
+| **A** v1 | tool poisoning + PMA in descriptions (DeBERTa-v3-base) | `model_a_service/` (:8703) | `training/model_a/` | `kaggle kernels output muhammadtalhaqamar/model-a-v1-deberta`, folder `model_a_v1/` (not in git). `model.safetensors` sha256 `c0381322…09b33bd3` | `model_a sha256:05dd04d4…` | `training/model_a/RESULTS_model_a_v1.md`, `HANDOFF_MODEL_A.md` |
+| **A** v1.1 | candidate retrain | — | Kaggle kernel `muhammadtalhaqamar/model-a-v11` | kernel output (status: COMPLETE, not yet compared) | — | pending Phase 1c |
+| **B** v8.2 | vulnerable code, 6 CWE classes (UniXcoder + LoRA r32) | `model_b_service/` (:8765) | `training/model_b/kaggle_v8/` (pulled kernel `model-b-v8`) | adapter in git: `model_b_service/model_b_v8/` | `model_b sha256:3276ec25…` | `MODEL_B_REPORT.md`, `model_b_service/MODEL_CARD.md`, `training/model_b/NOTES_v8.md` |
+| **B** v8.3 | retrain candidate | — | `training/model_b/` | — | — | pending Phase 2 |
+| **C** v1 | verification of REVIEW findings (advisory only) | `model_c_service/` (:8704), not built | `training/model_c/` | — | — | pending Phase 3 |
+| AST taint | deterministic code analyzer | `ast_taint_analyzer/` (:8701) | — | — | — | `README.md` |
+
+## Notes
+
+- Policy version: `policy-v7`.
+- `training/model_a/` is copied from the local Model A notes (`model_a_scripts/` + reports); the data
+  itself is on Kaggle (`muhammadtalhaqamar/model-a-v1-data`).
+- Model B's local `dataset_v8/` build scripts are not on this machine. The training kernel is in
+  `training/model_b/kaggle_v8/`; the data is on Kaggle (`muhammadtalhaqamar/model-b-v8-data`).
+- Weights are never committed (`.gitignore`).
+
+## Decisions log
+
+| Date | Decision | By |
+|---|---|---|
+| 2026-12-02 | Phase 0 done: branch cut, `training/` created, baseline in `eval/results/baseline_final1.md`. | lead |
