@@ -53,3 +53,6 @@ model_a_service/model_a_v1
 
 # Model C weights: download per model_c_service/README.md (Weights)
 model_c_service/model_c_v*/
+
+# Model C: derived from Talha's Kaggle datasets, regenerate with training/model_c/build_exclusions.py
+training/model_c/*_code_sha256.txt
