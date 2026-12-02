@@ -1,0 +1,5 @@
+# Hand-written Model A test set (Final-1 Phase 1b). Format: handoff/HANDWRITTEN_TESTS_BRIEF.md
+# Lines starting with "#" are comments. Each item starts with "### <id>".
+# Check with:  python3 eval/handwritten/build_handwritten.py --check
+#
+# Write your 80 items below this line. Delete nothing above it.
