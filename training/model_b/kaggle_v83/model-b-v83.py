@@ -92,8 +92,8 @@ CONFIGS = [
     dict(name="unix_r32_pair",      **_U, synth=1.0, ord_ratio=1.0, pair_w=0.5),
     # + twice the ordinary negatives (fewer false alarms on real code?)
     dict(name="unix_r32_pair_ord2", **_U, synth=1.0, ord_ratio=2.0, pair_w=0.5),
-    # + half the synthetic cmdi twins (cmdi is ~8x deser with them)
-    dict(name="unix_r32_pair_syn05", **_U, synth=0.5, ord_ratio=1.0, pair_w=0.5),
+    # real data only: no templated synthetic cmdi twins (preferred if it is within noise of unix_r32_pair)
+    dict(name="unix_r32_pair_nosyn", **_U, synth=0.0, ord_ratio=1.0, pair_w=0.5),
 ]
 FINAL_CONFIG = "unix_r32_pair"   # set from the sweep before STAGE = "final"
 
