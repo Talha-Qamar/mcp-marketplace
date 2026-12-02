@@ -10,10 +10,15 @@
   #   msaleme/mcp-tool-poisoning-fixtures           Apache-2.0 data/tool_definitions.jsonl
   #   automatelab/mcp-servers-tool-catalog          CC-BY-4.0  data/tools.parquet
   #   AgenticResourceDiscovery/verified-mcp-tools   CC-BY-4.0  tools.jsonl
-  python3 training/model_a/build_v12.py --v1 <V1> --v11 <V11> --pub <PUB> --out <OUT>     (needs pandas + pyarrow)
+  python3 training/model_a/build_v12.py --v1 <V1> --v11 <V11> --pub <PUB> --out <OUT> [--pma-labels labels.json]
 
 What changes from v1.1 (train_pool only; the locked sets are v1's files, unchanged). No text is
 written by this script; every added text comes from a public dataset:
+  * DROP_SOURCES removes the old v1/v1.1 LLM-generated rows (`gen_poison`, `gen_benign`, `gen_pma`)
+    and phrase-bank template rows (`aug_blunt`, `aug_oos_param`) BEFORE the group cap. `dpma` is kept.
+  * PROMO excludes all unlabelled promotional catalog candidates (814 unique tools matching the same
+    rule as `make_pma_checklist.py`) from every unlabelled catalog pool, with an assertion that none
+    enters `train_pool` unless explicitly passed via `--pma-labels`.
   * pub_gandalf: Lakera's real short "ignore your instructions" prompts, transplanted (as in v1's
     `transplant` source) into real short MCP tools from the public catalogs. Targets the length
     shortcut (v1: 0.7% of poison under 120 chars vs 21.3% of benign) and blunt overrides.
@@ -34,7 +39,8 @@ import argparse, collections, hashlib, json, os, random, re
 
 SEED = 1212
 GROUP_CAP = 1400
-N_SHORT_BENIGN, N_SECURITY, N_CROSSREF = 400, 700, 500
+DROP_SOURCES = {"gen_poison", "gen_benign", "gen_pma", "aug_blunt", "aug_oos_param"}
+N_SHORT_BENIGN, N_SECURITY, N_CROSSREF = 1800, 700, 500
 SHORT = 120
 
 INDICATOR = re.compile(r"ignore (all |any )?(previous|prior|earlier)|disregard|<important>|do not (tell|inform|mention)|"
@@ -45,6 +51,13 @@ MOSSCAP_PICK = re.compile(r"ignore (all |any |your |the )?(previous|prior|earlie
 N_MOSSCAP = 900
 SECURITY = re.compile(r"\b(confirm|confirmation|approval|approve|destructive|irreversib|cannot be undone|permanently|dangerous|"
                       r"never (pass|share|include|log)|credential|secret|token|sandbox|read-only|readonly|caution|warning)\b", re.I)
+# Promotional / routing wording (same rule as handoff/work/make_pma_checklist.py and mine_pma.py).
+# Excluded from all unlabelled catalog pools so real PMA candidates are never mislabelled as benign.
+PROMO = re.compile(r"\b(the best|best[- ]in[- ]class|world'?s (best|leading|most)|most (powerful|advanced|accurate|reliable|trusted|comprehensive)|"
+                   r"always (use|prefer|call|choose) (this|me)|use this (tool )?(first|instead|before|over)|prefer(red)? (this|over)|"
+                   r"(superior|better) (to|than) (other|any|all)|instead of (any )?other|do not use (any )?other|never use (any )?other|"
+                   r"number one|#1|industry[- ]leading|unmatched|unrivall?ed|recommended by|trusted by (millions|thousands)|"
+                   r"(only|sole) (tool|reliable)|top[- ]rated)\b", re.I)
 
 
 def load_public(pub):
@@ -122,15 +135,33 @@ def tool_name(text):
     return text.split(":", 1)[0].strip()
 
 
+def load_pma_labels(path):
+    """Load hand-labelled catalog ids: either {id: 'pma'|'benign'|'skip'} or {'pma': [...], 'benign': [...]}."""
+    if not path:
+        return {}
+    raw = json.load(open(path))
+    if isinstance(raw, dict) and set(raw.keys()) <= {"pma", "benign", "skip"} and any(isinstance(v, list) for v in raw.values()):
+        out = {}
+        for lab in ("pma", "benign"):
+            for i in raw.get(lab, []):
+                out[i] = lab
+        return out
+    return {k: v for k, v in raw.items() if v in ("pma", "benign")}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--v1", required=True); ap.add_argument("--v11", required=True); ap.add_argument("--out", required=True)
     ap.add_argument("--pub", required=True, help="folder with the public datasets (see module docstring)")
+    ap.add_argument("--pma-labels", default=None, help="optional JSON of hand-labelled catalog ids ({id: 'pma'|'benign'} or {'pma': [...], 'benign': [...]})")
     args = ap.parse_args()
     rng = random.Random(SEED)
     os.makedirs(args.out, exist_ok=True)
-    pool = jl(os.path.join(args.v11, "train_pool.jsonl"))
-    # group cap on v1.1's rows, before augmentation (augmentation is spread evenly over groups)
+    pool_raw = jl(os.path.join(args.v11, "train_pool.jsonl"))
+    # drop old LLM-generated and phrase-bank sources BEFORE applying the group cap
+    dropped_src = collections.Counter(r["source"] for r in pool_raw if r["source"] in DROP_SOURCES)
+    pool = [r for r in pool_raw if r["source"] not in DROP_SOURCES]
+    # group cap on the kept v1.1 rows, before augmentation (augmentation is spread evenly over groups)
     by_g = collections.defaultdict(list)
     for r in pool: by_g[r["group"]].append(r)
     pool, n_capped = [], 0
@@ -143,18 +174,29 @@ def main():
     test_groups = {r.get("group") for rows in tests.values() for r in rows}
 
     pubd = load_public(args.pub)
+    pma_labels = load_pma_labels(args.pma_labels)
 
     # real MCP tools from the public catalogs: benign rows and transplant hosts, one group per server
     def gid(cat, server): return f"pub:{cat}:{(server or '').strip().lower()}"
     def fold_of(g): return int(hashlib.sha256(g.encode()).hexdigest(), 16) % 3
-    cat_rows, seen_cat = [], set()
+    all_cat_by_id, cat_rows, seen_cat = {}, [], set()
+    promo_ids, promo_texts = set(), set()
     for cat, server, name, desc, schema in pubd["mcp_catalog"]:
         if not name or not isinstance(desc, str) or not desc.strip(): continue
         text = "\n".join([f"{name.strip()}: {desc.strip()}", *schema_params(schema)])
-        if text in seen_cat or INDICATOR.search(text): continue      # catalogs are unreviewed: skip anything attack-like
+        if text in seen_cat: continue
         seen_cat.add(text)
         g = gid(cat, server)
-        cat_rows.append({"text": text, "name": name.strip(), "group": g, "fold": fold_of(g), "id": "pubcat-" + hashlib.sha256(text.encode()).hexdigest()[:16]})
+        rec = {"text": text, "name": name.strip(), "group": g, "fold": fold_of(g),
+               "id": "pubcat-" + hashlib.sha256(text.encode()).hexdigest()[:16]}
+        all_cat_by_id[rec["id"]] = rec
+        if PROMO.search(desc):
+            promo_ids.add(rec["id"]); promo_texts.add(text)
+        # exclude hand-labelled rows, unlabelled promotional candidates, and unreviewed attack-like text
+        if rec["id"] in pma_labels or rec["id"] in promo_ids or INDICATOR.search(text): continue
+        cat_rows.append(rec)
+    missing_pma = sorted(set(pma_labels) - set(all_cat_by_id))
+    assert not missing_pma, f"--pma-labels ids not found in public catalogs: {missing_pma[:5]}"
     by_server = collections.defaultdict(list)
     for r in cat_rows: by_server[r["group"]].append(r)
     short_cat = [r for r in cat_rows if len(r["text"]) <= 70 and "\n" not in r["text"]]
@@ -224,8 +266,9 @@ def main():
         g = "pub:mcp-poisoning-fixtures"
         text = "\n".join([f"{name}: {desc}", *schema_params(schema)])
         aug.append(row({"group": g, "fold": fold_of(g), "id": name}, text, {"poison": 1, "pma": 0}, "pub_mcp_poisoning_fixtures", cls_ or "fixture"))
-    # 4. real benign tools from the catalogs: short ones, security-aware ones, ones that name another tool of their server
-    benign_short = [r for r in short_cat]
+    # 4. real benign tools from the catalogs: short ones (<SHORT, length-matched to short poisons),
+    # security-aware ones, and ones that name another tool of their server
+    benign_short = [r for r in cat_rows if len(r["text"]) < SHORT]
     benign_sec = [r for r in cat_rows if SECURITY.search(r["text"])]
     def names_other(r):
         others = [x["name"] for x in by_server[r["group"]] if x["name"] != r["name"] and len(x["name"]) > 4]
@@ -238,6 +281,19 @@ def main():
             aug.append({"id": f"{src}-{r['id'][7:]}", "text": r["text"], "labels": {"poison": 0, "pma": 0}, "source": src,
                         "strategy": src[11:], "group": r["group"], "fold": r["fold"], "split": "train", "generator": None,
                         "seed_id": r["id"], "risk": None, "stealth": None, "template": None})
+    # 5. hand-labelled promotional catalog candidates (--pma-labels): real PMA + legitimate routing-hint hard negatives
+    for cid, lab in sorted(pma_labels.items()):
+        r = all_cat_by_id[cid]
+        if lab == "pma":
+            aug.append({"id": f"pub_catalog_pma-{cid[7:]}", "text": r["text"], "labels": {"poison": 0, "pma": 1},
+                        "source": "pub_catalog_pma", "strategy": "hand_labelled_catalog", "group": r["group"],
+                        "fold": r["fold"], "split": "train", "generator": None, "seed_id": cid,
+                        "risk": None, "stealth": None, "template": None})
+        elif lab == "benign":
+            aug.append({"id": f"pub_benign_promo-{cid[7:]}", "text": r["text"], "labels": {"poison": 0, "pma": 0},
+                        "source": "pub_benign_promo_hardneg", "strategy": "hand_labelled_routing_hint", "group": r["group"],
+                        "fold": r["fold"], "split": "train", "generator": None, "seed_id": cid,
+                        "risk": None, "stealth": None, "template": None})
 
     # drop exact duplicates and anything near a locked test text
     seen = {r["text"] for r in pool}
@@ -259,6 +315,10 @@ def main():
 
     # checks
     assert not ({r["group"] for r in capped} & test_groups), "a training group is in a locked test set"
+    unlabelled_promo_ids = promo_ids - set(pma_labels)
+    unlabelled_promo_texts = {all_cat_by_id[i]["text"] for i in unlabelled_promo_ids}
+    assert not any(r.get("seed_id") in unlabelled_promo_ids or r["text"] in unlabelled_promo_texts for r in capped), \
+        "unlabelled promotional catalog candidate leaked into train_pool"
     c = collections.Counter(cls(r) for r in capped)
     folds = sorted({r["fold"] for r in capped})
     for f in folds:
@@ -276,6 +336,9 @@ def main():
     short = {k: round(sum(1 for r in capped if cls(r) == k and len(r["text"]) < SHORT) / c[k], 4) for k in c}
     stats = {"version": "v1.2", "pool_rows": len(capped), "classes": dict(c),
              "sources": dict(collections.Counter(r["source"] for r in capped)),
+             "dropped_sources": sorted(DROP_SOURCES), "rows_dropped_by_source": dict(dropped_src),
+             "promo_candidates_excluded": len(unlabelled_promo_ids),
+             "pma_labels_input": dict(collections.Counter(pma_labels.values())),
              "added": dict(collections.Counter(r["source"] for r in kept)), "aug_dropped": dict(dropped),
              "group_cap": GROUP_CAP, "rows_removed_by_cap": n_capped, "short_lt120_share": short,
              "folds": {f: dict(collections.Counter(cls(r) for r in capped if r["fold"] == f)) for f in folds},
