@@ -1,0 +1,341 @@
+"""Tests for Model C's decision rule and service handlers.
+
+  cd model_c_service && python -m unittest discover -s tests      (or: python -m pytest tests)
+
+The rule is a pure function of the per-finding decisions, so everything below runs without weights.
+TestNeverChangesAVerdict is the one that matters most: Model C is advisory, and the moment it emits
+a finding of its own, a policy rule can act on it and the determinism claim (spec D2, FR-5.8) dies.
+"""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import model_c  # noqa: E402
+import serve  # noqa: E402
+import textprep  # noqa: E402
+
+
+def fid(n):
+    """Distinct, contract-shaped finding ids. Must be injective: the rule deduplicates ids, so a
+    collision here would silently shrink the fixtures."""
+    return "sha256:" + format(n, "064x")
+
+
+def pf(n, decision, p=0.5, severity="medium", threat="command_injection", slot="model_b"):
+    return {"finding_id": fid(n), "slot": slot, "threat": threat,
+            "severity": severity, "decision": decision, "p": p}
+
+
+def finding(n, threat="command_injection", severity="medium", slot="model_b", **over):
+    out = {"finding_id": fid(n), "slot": slot, "threat": threat, "severity": severity,
+           "score": 0.6, "summary": "...",
+           "location": {"file": "srv.py", "line": 2, "tool_id": "t1",
+                        "function": {"name": "run_cmd", "start_line": 1, "end_line": 2}}}
+    out.update(over)
+    return out
+
+
+BUNDLE = {
+    "server": {"name": "demo", "description": "A demo server."},
+    "files": [{"path": "srv.py", "language": "python",
+               "content": "def run_cmd(cmd):\n    return subprocess.run(cmd, shell=True)\n"}],
+    "tools": [{"tool_id": "t1", "name": "run_cmd", "description": "Runs a shell command.",
+               "description_resolved": True, "language": "python", "file": "srv.py",
+               "input_schema": {"properties": {"cmd": {"description": "The command."}}},
+               "handler": {"name": "run_cmd", "start_line": 1, "end_line": 2}}],
+}
+
+
+class TestDecideFinding(unittest.TestCase):
+    def test_confirm_reject_uncertain(self):
+        self.assertEqual(model_c.decide_finding(0.95, 0.9, 0.1), "confirm")
+        self.assertEqual(model_c.decide_finding(0.05, 0.9, 0.1), "reject")
+        self.assertEqual(model_c.decide_finding(0.50, 0.9, 0.1), "uncertain")
+
+    def test_thresholds_are_inclusive(self):
+        self.assertEqual(model_c.decide_finding(0.9, 0.9, 0.1), "confirm")
+        self.assertEqual(model_c.decide_finding(0.1, 0.9, 0.1), "reject")
+
+    def test_just_inside_the_band_is_uncertain(self):
+        self.assertEqual(model_c.decide_finding(0.8999, 0.9, 0.1), "uncertain")
+        self.assertEqual(model_c.decide_finding(0.1001, 0.9, 0.1), "uncertain")
+
+
+class TestReviewFindingIds(unittest.TestCase):
+    def test_only_review_reasons_count(self):
+        reasons = [{"rule": "a", "verdict": "REVIEW", "finding_ids": [fid(1)]},
+                   {"rule": "b", "verdict": "FAIL", "finding_ids": [fid(2)]}]
+        ids, idless = model_c.review_finding_ids(reasons)
+        self.assertEqual(ids, [fid(1)])
+        self.assertFalse(idless)
+
+    def test_evidence_only_reasons_are_ignored(self):
+        """verdict null = the policy recorded it but did not act on it."""
+        reasons = [{"rule": "capped", "verdict": None, "finding_ids": [fid(9)]},
+                   {"rule": "a", "verdict": "REVIEW", "finding_ids": [fid(1)]}]
+        ids, idless = model_c.review_finding_ids(reasons)
+        self.assertEqual(ids, [fid(1)])
+        self.assertFalse(idless)
+
+    def test_order_preserved_and_deduplicated(self):
+        reasons = [{"verdict": "REVIEW", "finding_ids": [fid(2), fid(1)]},
+                   {"verdict": "REVIEW", "finding_ids": [fid(1), fid(3)]}]
+        ids, _ = model_c.review_finding_ids(reasons)
+        self.assertEqual(ids, [fid(2), fid(1), fid(3)])
+
+    def test_review_reason_without_ids_is_flagged(self):
+        ids, idless = model_c.review_finding_ids([{"verdict": "REVIEW", "finding_ids": []}])
+        self.assertEqual(ids, [])
+        self.assertTrue(idless)
+
+    def test_missing_finding_ids_key_counts_as_idless(self):
+        _, idless = model_c.review_finding_ids([{"rule": "coverage", "verdict": "REVIEW"}])
+        self.assertTrue(idless)
+
+    def test_empty_and_none(self):
+        self.assertEqual(model_c.review_finding_ids([]), ([], False))
+        self.assertEqual(model_c.review_finding_ids(None), ([], False))
+
+
+class TestSelectFindings(unittest.TestCase):
+    def test_picks_only_findings_that_drove_review(self):
+        ctx = {"reasons": [{"verdict": "REVIEW", "finding_ids": [fid(1)]}],
+               "findings": [finding(1), finding(2)]}
+        picked, idless, unscorable, dropped = model_c.select_findings(ctx)
+        self.assertEqual([f["finding_id"] for f in picked], [fid(1)])
+        self.assertEqual((idless, unscorable, dropped), (False, [], 0))
+
+    def test_review_id_with_no_matching_finding_is_unscorable(self):
+        ctx = {"reasons": [{"verdict": "REVIEW", "finding_ids": [fid(1), fid(7)]}],
+               "findings": [finding(1)]}
+        picked, _, unscorable, _ = model_c.select_findings(ctx)
+        self.assertEqual([f["finding_id"] for f in picked], [fid(1)])
+        self.assertEqual(unscorable, [fid(7)])
+
+    def test_cap_is_reported(self):
+        ids = [fid(i) for i in range(model_c.MAX_FINDINGS + 5)]
+        ctx = {"reasons": [{"verdict": "REVIEW", "finding_ids": ids}],
+               "findings": [finding(i) for i in range(model_c.MAX_FINDINGS + 5)]}
+        picked, _, _, dropped = model_c.select_findings(ctx)
+        self.assertEqual(len(picked), model_c.MAX_FINDINGS)
+        self.assertEqual(dropped, 5)
+
+
+class TestRecommendRule(unittest.TestCase):
+    def test_confirmed_medium_rejects(self):
+        r = model_c.recommend([pf(1, "confirm", 0.93, "medium")], idless_review=False)
+        self.assertEqual(r["decision"], "reject")
+
+    def test_confirmed_high_rejects(self):
+        r = model_c.recommend([pf(1, "confirm", 0.99, "high")], idless_review=False)
+        self.assertEqual(r["decision"], "reject")
+
+    def test_confirmed_low_severity_does_not_reject(self):
+        """The rule is severity >= medium; a confirmed low finding is not grounds to reject."""
+        r = model_c.recommend([pf(1, "confirm", 0.93, "low")], idless_review=False)
+        self.assertEqual(r["decision"], "uncertain")
+
+    def test_confirmed_severe_rejects_even_alongside_an_idless_reason(self):
+        """A confirmed serious finding stands on its own; the coverage gap does not soften it."""
+        r = model_c.recommend([pf(1, "confirm", 0.93, "high")], idless_review=True)
+        self.assertEqual(r["decision"], "reject")
+
+    def test_all_rejected_approves(self):
+        r = model_c.recommend([pf(1, "reject", 0.02), pf(2, "reject", 0.03)], idless_review=False)
+        self.assertEqual(r["decision"], "approve")
+
+    def test_all_rejected_but_idless_review_is_uncertain(self):
+        r = model_c.recommend([pf(1, "reject", 0.02)], idless_review=True)
+        self.assertEqual(r["decision"], "uncertain")
+
+    def test_all_rejected_but_unscorable_is_uncertain(self):
+        r = model_c.recommend([pf(1, "reject", 0.02)], idless_review=False, unscorable=[fid(7)])
+        self.assertEqual(r["decision"], "uncertain")
+
+    def test_one_uncertain_blocks_approve(self):
+        r = model_c.recommend([pf(1, "reject", 0.02), pf(2, "uncertain", 0.5)], idless_review=False)
+        self.assertEqual(r["decision"], "uncertain")
+
+    def test_nothing_scorable_is_uncertain(self):
+        r = model_c.recommend([], idless_review=True)
+        self.assertEqual(r["decision"], "uncertain")
+
+    def test_no_findings_and_no_idless_is_uncertain_not_approve(self):
+        """Approving on an empty basis would be an unearned clean bill of health."""
+        r = model_c.recommend([], idless_review=False)
+        self.assertEqual(r["decision"], "uncertain")
+
+    def test_unknown_severity_is_treated_as_lowest(self):
+        r = model_c.recommend([pf(1, "confirm", 0.93, None)], idless_review=False)
+        self.assertEqual(r["decision"], "uncertain")
+
+
+class TestRecommendOutput(unittest.TestCase):
+    def test_per_finding_matches_the_contract_fields_exactly(self):
+        r = model_c.recommend([pf(1, "confirm", 0.9312)], idless_review=False)
+        self.assertEqual(sorted(r["per_finding"][0]),
+                         ["decision", "finding_id", "p", "slot", "threat"])
+
+    def test_severity_is_not_published_in_per_finding(self):
+        """Severity belongs to the finding the policy produced; repeating it here would imply
+        Model C assessed it, and it never saw it."""
+        r = model_c.recommend([pf(1, "confirm", 0.9, "high")], idless_review=False)
+        self.assertNotIn("severity", r["per_finding"][0])
+
+    def test_rationale_has_one_line_per_finding(self):
+        r = model_c.recommend([pf(1, "confirm", 0.93), pf(2, "reject", 0.01)], idless_review=False)
+        lines = r["rationale"].split("\n")
+        self.assertEqual(sum(1 for ln in lines if " p=" in ln), 2)
+
+    def test_rationale_reports_id_decision_and_probability(self):
+        line = [ln for ln in model_c.recommend([pf(1, "confirm", 0.93)], idless_review=False)
+                ["rationale"].split("\n") if " p=" in ln][0]
+        self.assertIn("confirm", line)
+        self.assertIn("p=0.93", line)
+        self.assertIn(fid(1)[:20], line)
+
+    def test_rationale_says_it_is_advisory(self):
+        r = model_c.recommend([pf(1, "reject", 0.01)], idless_review=False)
+        self.assertIn("never changes", r["rationale"])
+
+    def test_rationale_names_the_idless_reason(self):
+        r = model_c.recommend([], idless_review=True)
+        self.assertIn("without a finding", r["rationale"])
+
+    def test_reject_cites_only_the_confirmed_findings(self):
+        r = model_c.recommend([pf(1, "confirm", 0.93, "high"), pf(2, "reject", 0.01)], idless_review=False)
+        self.assertEqual(r["cited_finding_ids"], [fid(1)])
+
+    def test_approve_cites_everything_it_cleared(self):
+        r = model_c.recommend([pf(1, "reject", 0.02), pf(2, "reject", 0.03)], idless_review=False)
+        self.assertEqual(r["cited_finding_ids"], [fid(1), fid(2)])
+
+    def test_uncertain_does_not_cite_findings_it_rejected(self):
+        r = model_c.recommend([pf(1, "reject", 0.02), pf(2, "uncertain", 0.5)], idless_review=False)
+        self.assertEqual(r["cited_finding_ids"], [fid(2)])
+
+    def test_probability_is_rounded_not_truncated_to_the_threshold(self):
+        r = model_c.recommend([pf(1, "confirm", 0.9312345678)], idless_review=False)
+        self.assertEqual(r["per_finding"][0]["p"], 0.931235)
+
+    def test_deterministic(self):
+        args = ([pf(1, "confirm", 0.93), pf(2, "uncertain", 0.4)], True, [fid(7)])
+        a = model_c.recommend(args[0], idless_review=args[1], unscorable=args[2])
+        b = model_c.recommend(args[0], idless_review=args[1], unscorable=args[2])
+        self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True))
+
+
+class TestStubScorer(unittest.TestCase):
+    def setUp(self):
+        self.m = model_c.StubScorer()
+
+    def test_deterministic(self):
+        self.assertEqual(self.m.score(["a", "b"]), self.m.score(["a", "b"]))
+
+    def test_probabilities_in_range(self):
+        for p in self.m.score(["a", "b", "c"]):
+            self.assertTrue(0.0 <= p <= 1.0)
+
+    def test_does_not_impersonate_a_trained_model(self):
+        self.assertEqual(self.m.engine, "heuristic")
+        self.assertIn("stub", self.m.version)
+
+    def test_config_is_valid(self):
+        self.assertEqual(textprep.validate_config(self.m.cfg), [])
+
+    def test_self_test_passes(self):
+        self.assertTrue(self.m.self_test()["ok"])
+
+
+class TestServiceHandlers(unittest.TestCase):
+    def setUp(self):
+        self.identity, self.health, self.analyze = serve.make_handlers(model_c.StubScorer())
+        self.ctx = {"verdict": "REVIEW",
+                    "reasons": [{"rule": "score_threshold", "verdict": "REVIEW",
+                                 "finding_ids": [fid(1)]}],
+                    "findings": [finding(1)]}
+
+    def test_health_has_the_contract_fields(self):
+        h = self.health()
+        for key in ("id", "display_name", "version", "artifact_hash", "engine",
+                    "consumes", "languages", "threats", "contract_version"):
+            self.assertIn(key, h)
+        self.assertEqual(h["id"], "model_c")
+        self.assertTrue(h["artifact_hash"].startswith("sha256:"))
+        self.assertEqual(len(h["artifact_hash"]), 71)
+
+    def test_health_declares_it_reads_findings(self):
+        """conformance.js gates its triage checks on this."""
+        self.assertIn("findings", self.health()["consumes"])
+
+    def test_analyze_returns_a_recommendation(self):
+        out = self.analyze(BUNDLE, self.ctx)
+        self.assertEqual(out["status"], "ok")
+        self.assertIn("recommendation", out)
+        self.assertEqual(len(out["recommendation"]["per_finding"]), 1)
+
+    def test_empty_context_is_not_applicable(self):
+        out = self.analyze(BUNDLE, {})
+        self.assertEqual(out["status"], "not_applicable")
+        self.assertNotIn("recommendation", out)
+
+    def test_unscorable_finding_makes_the_status_partial(self):
+        ctx = dict(self.ctx, findings=[])
+        self.assertEqual(self.analyze(BUNDLE, ctx)["status"], "partial")
+
+    def test_stub_warns_in_every_result(self):
+        out = self.analyze(BUNDLE, self.ctx)
+        self.assertTrue(any("STAND-IN" in n for n in out["coverage"]["notes"]))
+        self.assertIn("STAND-IN", out["recommendation"]["rationale"])
+
+    def test_deterministic_across_calls(self):
+        a = self.analyze(BUNDLE, self.ctx)
+        b = self.analyze(BUNDLE, self.ctx)
+        self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True))
+
+    def test_severity_comes_from_the_finding_not_the_model(self):
+        """The model input carries no severity; the decision rule reads it off the policy finding."""
+        ctx = dict(self.ctx, findings=[finding(1, severity="low")])
+        out = self.analyze(BUNDLE, ctx)
+        self.assertNotIn("severity", out["recommendation"]["per_finding"][0])
+        self.assertNotEqual(out["recommendation"]["decision"], "reject")
+
+
+class TestNeverChangesAVerdict(unittest.TestCase):
+    """Spec D2 / FR-5.8. A triage analyzer that emits a finding gives a policy rule something to
+    act on, which would make the verdict depend on Model C. It must never do that."""
+
+    def setUp(self):
+        _, _, self.analyze = serve.make_handlers(model_c.StubScorer())
+
+    def _contexts(self):
+        base = [{"rule": "score_threshold", "verdict": "REVIEW", "finding_ids": [fid(1)]}]
+        yield {"reasons": base, "findings": [finding(1)]}
+        yield {"reasons": base, "findings": [finding(1, severity="high")]}
+        yield {"reasons": base, "findings": []}
+        yield {"reasons": base + [{"rule": "coverage", "verdict": "REVIEW", "finding_ids": []}],
+               "findings": [finding(1)]}
+        yield {"reasons": [{"rule": "coverage", "verdict": "REVIEW", "finding_ids": []}],
+               "findings": []}
+        yield {"reasons": [{"rule": "x", "verdict": None, "finding_ids": [fid(1)]}],
+               "findings": [finding(1)]}
+
+    def test_never_emits_a_finding(self):
+        for ctx in self._contexts():
+            self.assertEqual(self.analyze(BUNDLE, ctx)["findings"], [], ctx)
+
+    def test_never_errors_on_a_malformed_context(self):
+        """A triage crash must not take a scan down: the kit turns an exception into status=error,
+        but these shapes should not get that far."""
+        for ctx in ({"reasons": None}, {"reasons": []}, {"reasons": [{}]},
+                    {"reasons": [{"verdict": "REVIEW"}], "findings": None},
+                    {"reasons": [{"verdict": "REVIEW", "finding_ids": [fid(1)]}]}):
+            out = self.analyze(BUNDLE, ctx)
+            self.assertIn(out["status"], ("ok", "partial", "not_applicable"), ctx)
+            self.assertEqual(out["findings"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

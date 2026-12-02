@@ -36,7 +36,22 @@
       "properties": {
         "decision": { "enum": ["approve", "reject", "uncertain"] },
         "rationale": { "type": "string" },
-        "cited_finding_ids": { "type": "array", "items": { "type": "string" } }
+        "cited_finding_ids": { "type": "array", "items": { "type": "string" } },
+        "per_finding": {
+          "description": "One entry per finding the triage model scored, in the order it scored them. `p` is the calibrated probability that the finding is a true positive; `decision` applies the model's own t_c / t_r thresholds to it.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["finding_id", "slot", "threat", "decision", "p"],
+            "properties": {
+              "finding_id": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+              "slot": { "type": "string" },
+              "threat": { "type": "string" },
+              "decision": { "enum": ["confirm", "reject", "uncertain"] },
+              "p": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        }
       }
     }
   },

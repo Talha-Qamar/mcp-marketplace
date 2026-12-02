@@ -9,7 +9,7 @@ Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
 | **A** v1.1 | candidate retrain | — | Kaggle kernel `muhammadtalhaqamar/model-a-v11` | kernel output (status: COMPLETE, not yet compared) | — | pending Phase 1c |
 | **B** v8.2 | vulnerable code, 6 CWE classes (UniXcoder + LoRA r32) | `model_b_service/` (:8765) | `training/model_b/kaggle_v8/` (pulled kernel `model-b-v8`) | adapter in git: `model_b_service/model_b_v8/` | `model_b sha256:3276ec25…` | `MODEL_B_REPORT.md`, `model_b_service/MODEL_CARD.md`, `training/model_b/NOTES_v8.md` |
 | **B** v8.3 | retrain candidate | — | `training/model_b/` | — | — | pending Phase 2 |
-| **C** v1 | verification of REVIEW findings (advisory only) | `model_c_service/` (:8704), not built | `training/model_c/` | — | — | pending Phase 3 |
+| **C** v1 | verification of REVIEW findings (advisory only) | `model_c_service/` (:8704), **service built, model not trained** | `training/model_c/` (empty) | — | — | `model_c_service/MODEL_CARD.md` (numbers pending Phase 3b/3c) |
 | AST taint | deterministic code analyzer | `ast_taint_analyzer/` (:8701) | — | — | — | `README.md` |
 
 ## Notes
@@ -26,3 +26,7 @@ Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
 | Date | Decision | By |
 |---|---|---|
 | 2026-12-02 | Phase 0 done: branch cut, `training/` created, baseline in `eval/results/baseline_final1.md`. | lead |
+| 2026-12-03 | Model C step 1: `textprep.py` fixes the input format and the `model_c_config.json` keys; the no-score/no-severity rule is enforced there, not downstream. | Mustafa |
+| 2026-12-03 | Model C step 5: service on :8704 built against a stand-in scorer (`MODEL_C_STUB=1`) so the contract could be settled before training. Conformance passes. | Mustafa |
+| 2026-12-03 | `recommendation.per_finding[]` added to `contracts/analyzer-result.schema.json`, with triage checks in `scripts/conformance.js` in the same commit. | Mustafa |
+| 2026-12-03 | `release.py --pin` is opt-in and off by default: Model C is advisory, so its pin is a record, and `ruleset.json` belongs to Phase 4. | Mustafa |
