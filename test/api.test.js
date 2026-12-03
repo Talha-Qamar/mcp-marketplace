@@ -1,7 +1,7 @@
 /**
  * HTTP-level test: boots the real server on a temporary database and drives
  * the scan stream, the submission gate and admin decisions. Needs the
- * analyzer services (started automatically); skipped without the Model B venv.
+ * analyzer services (started automatically); skipped unless Model A and Model B are installed.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,7 +13,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const PORT = 3990 + Math.floor(Math.random() * 9);
 const BASE = `http://127.0.0.1:${PORT}`;
-const HAVE_MODEL_B = fs.existsSync(path.join(ROOT, 'model_b_service', '.venv', 'bin', 'python'));
+const { SKIP_WITHOUT_MODELS } = require('./model_services');
 
 function client() {
   let cookie = '';
@@ -41,7 +41,7 @@ async function waitState(call, id, done = ['approved', 'in_review', 'rejected', 
   throw new Error('submission did not finish');
 }
 
-test('marketplace API: scan stream, gate, supersede, admin decision', { skip: !HAVE_MODEL_B && 'Model B venv missing', timeout: 600000 }, async () => {
+test('marketplace API: scan stream, gate, supersede, admin decision', { skip: SKIP_WITHOUT_MODELS, timeout: 600000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcs-api-'));
   const server = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,

@@ -444,7 +444,7 @@ async function renderPipelineAnimation(container, scanResult, onComplete, liveFa
       <div class="mcs-stage mcs-stage-pending" id="stage-modelc">
         <div class="mcs-stage-icon">🤖</div>
         <div class="mcs-stage-body">
-          <div class="mcs-stage-title">Model C — Verification Agent ${simBadge('Autonomous triage for flagged patterns')}</div>
+          <div class="mcs-stage-title">Model C — Verification (advisory, REVIEW only)</div>
           <div class="mcs-stage-content" id="modelc-content"></div>
         </div>
         <div class="mcs-stage-spinner" id="modelc-spinner"></div>
@@ -635,20 +635,7 @@ async function renderPipelineAnimation(container, scanResult, onComplete, liveFa
     stageStart('stage-modelc');
     await stageDelay(STAGE_DELAY * 1.2);
 
-    const tri = scanRecord.triage;
-    const rec = tri && tri.recommendation;
-    document.getElementById('modelc-content').innerHTML = `
-      <div class="mcs-modelc-panel">
-        <div class="mcs-modelc-icon">🤖</div>
-        <div>
-          <strong>Model C — verification agent (advisory):</strong>
-          ${rec ? `
-          <p style="margin:0.5rem 0;color:var(--text-2);font-size:0.875rem;">Recommendation: <strong>${escapeHtml(rec.decision)}</strong> — ${escapeHtml(rec.rationale)}</p>`
-          : `<p style="margin:0.5rem 0;color:var(--text-2);font-size:0.875rem;">${tri ? `Model C ${escapeHtml(tri.status)}${tri.error ? ': ' + escapeHtml(tri.error) : ''}.` : 'Model C is not configured yet.'} The submission goes to the admin review queue.</p>`}
-          <div class="mcs-modelc-note">Model C never changes the verdict: an admin approves or rejects every REVIEW.</div>
-        </div>
-      </div>
-    `;
+    document.getElementById('modelc-content').innerHTML = renderModelC(scanRecord.triage);
     stageDone('stage-modelc');
   }
 
@@ -1467,16 +1454,21 @@ const MCSVerifier = (() => {
 
     try {
       const { mcpRequest } = await MCSAPI.mcpEndpointMock({ candidateRef: ref, requesterName: req });
+      // The response body is a real scan: the same /verify-external call the form
+      // above makes. Only the MCP transport around it is simulated.
+      const real = await MCSAPI.verifyExternal({ requesterName: req || 'external-marketplace', candidateRef: ref });
+      const att = real.attestation;
       const mockResponse = {
         jsonrpc: '2.0',
         result: {
           content: [{
             type: 'text',
             text: JSON.stringify({
-              verdict: 'PASS',
-              attestationId: 'sha256:abc123...',
-              signature: 'ed25519:def456...',
-              message: 'Scanned on behalf of ' + (req || 'external-marketplace') + '; not onboarded here.',
+              verdict: real.scanRecord ? real.scanRecord.verdict : null,
+              attestationId: att ? att.attestationId : null,
+              signature: att ? att.signature : null,
+              logIndex: real.logIndex ?? null,
+              message: real.message,
             }, null, 2),
           }],
           isError: false,
@@ -1497,7 +1489,7 @@ const MCSVerifier = (() => {
         </div>
         <p style="margin-top:0.75rem;font-size:0.8125rem;color:var(--text-3);">
           ${simBadge('In production: this tool is served over MCP at mcp://mcpsecure.io and responds to verify_mcp_server calls from any MCP client.')}
-          The returned attestation is independently verifiable in the transparency explorer.
+          The verdict and attestation above come from a real scan (same as the form above); only the MCP transport is simulated. The attestation is verifiable in the transparency explorer.
         </p>
       `;
     } catch (e) {
@@ -1563,7 +1555,8 @@ const MCSViews = (() => {
 const THREAT_LABEL = {
   command_injection: 'Command injection', code_injection: 'Code injection', path_traversal: 'Path traversal',
   ssrf: 'SSRF', sql_injection: 'SQL injection', unsafe_deserialization: 'Unsafe deserialization',
-  tool_poisoning: 'Tool poisoning', metadata_mismatch: 'Declared ≠ discovered tools',
+  tool_poisoning: 'Tool poisoning', preference_manipulation: 'Preference manipulation',
+  metadata_mismatch: 'Description ≠ behaviour',
 };
 const RULE_TEXT = {
   ast_high_hard_fail: 'Tool input reaches a shell/exec call (proven by the AST taint analyzer): automatic FAIL.',
@@ -1574,13 +1567,22 @@ const RULE_TEXT = {
   no_tools_discovered: 'No MCP tools were found, so tool input could not be traced.',
   source_not_fully_analysed: 'Some code files were too large or too many to analyse.',
   runtime_descriptions: 'A tool description is built at runtime and could not be checked.',
+  model_a_poison_fail: 'Model A scored a tool description as tool poisoning at or above the fail threshold: automatic FAIL.',
+};
+// Why an effective score differs from the raw one (policy rule → plain words).
+const SCORE_RULE_NOTE = {
+  model_b_requires_corroboration: 'capped: no proven data flow',
+  ts_taint_requires_model_b: 'capped: Model B does not agree',
+  pma_at_most_review: 'preference manipulation alone is at most REVIEW',
+  indicator_rule_review: 'wording safety net: exactly REVIEW',
+  metadata_mismatch_review: 'description vs code: exactly REVIEW',
 };
 
-const SLOT_NAME = { ast_taint: 'AST taint (Python)', ts_taint: 'TS/JS taint', model_b: 'Model B', ingest_checks: 'Ingest checks' };
+const SLOT_NAME = { ast_taint: 'AST taint (Python)', ts_taint: 'TS/JS taint', model_b: 'Model B', model_a: 'Model A', desc_capability: 'Description vs code', ingest_checks: 'Ingest checks' };
 
 function evidenceScoreNote(e) {
-  return e.effective_score < e.raw_score
-    ? `score ${e.raw_score.toFixed(2)} → <strong>${e.effective_score.toFixed(2)}</strong> (capped: no proven data flow)`
+  return e.effective_score !== e.raw_score
+    ? `score ${e.raw_score.toFixed(2)} → <strong>${e.effective_score.toFixed(2)}</strong> (${escapeHtml(SCORE_RULE_NOTE[e.rule] || e.rule || 'adjusted by policy')})`
     : `score <strong>${e.effective_score.toFixed(2)}</strong>${e.corroborated_by ? (String(e.corroborated_by).startsWith('sha256:') ? ' · confirmed by a taint analyzer' : ` · ${escapeHtml(e.corroborated_by).replace('_', ' ')}`) : ''}`;
 }
 
@@ -1656,6 +1658,24 @@ function renderCodeView(files, uid) {
 }
 
 let evidenceUid = 0;
+/**
+ * Evidence a text analyzer attached to a finding, as the analyzer reported it:
+ * Model A's key sentence, indicators and hidden-character normalisation, and
+ * desc_capability's contradicted claim.
+ */
+function renderTextEvidence(d) {
+  if (!d) return '';
+  const out = [];
+  const ks = d.key_sentence && (typeof d.key_sentence === 'string' ? d.key_sentence : d.key_sentence.sentence);
+  if (ks) out.push(`<div>Key sentence${d.source === 'indicator_rule' ? ' (wording rule)' : ''}: <q>${escapeHtml(ks)}</q></div>`);
+  if (Array.isArray(d.indicators) && d.indicators.length) out.push(`<div>Indicators: ${d.indicators.map(i => `<code>${escapeHtml(i)}</code>`).join(' ')}</div>`);
+  const norm = Array.isArray(d.normalisation) ? d.normalisation : (d.normalisation ? [d.normalisation] : []);
+  if (norm.length) out.push(`<div>Normalised before scoring: ${norm.map(n => escapeHtml(typeof n === 'string' ? n : JSON.stringify(n))).join('; ')}</div>`);
+  if (d.calibrated && typeof d.calibrated === 'object') out.push(`<div>Model A scores: ${Object.entries(d.calibrated).map(([k, v]) => `${escapeHtml(k)} ${Number(v).toFixed(2)}`).join(' · ')}</div>`);
+  if (d.kind === 'claim_contradicted') out.push(`<div>Claim: <q>${escapeHtml(d.claim_text)}</q> · handler: ${escapeHtml(String(d.capability || '').replace(/_/g, ' '))}</div>`);
+  return out.length ? `<div class="mcs-text-evidence" style="font-size:0.78rem;color:var(--text-2);margin-top:0.3rem;line-height:1.5;">${out.join('')}</div>` : '';
+}
+
 function renderVerdictEvidence(scanRecord) {
   if (!scanRecord || !scanRecord.policy) return '';
   const pol = scanRecord.policy;
@@ -1695,6 +1715,7 @@ function renderVerdictEvidence(scanRecord) {
       ${lines ? `<pre class="mcs-evidence-code">${lines}</pre>` : ''}
       ${path ? `<div style="font-size:0.78rem;color:var(--text-3);">Taint path: <code>${escapeHtml(path)}</code></div>` : ''}
       ${f.summary && !path ? `<div style="font-size:0.78rem;color:var(--text-3);">${escapeHtml(f.summary)}</div>` : ''}
+      ${renderTextEvidence(d)}
     </div>`;
   }).join('');
   const left = `${rules ? `<ul class="mcs-evidence-rules">${rules}</ul>` : ''}
@@ -1814,6 +1835,55 @@ window.renderVerdictEvidence = renderVerdictEvidence;
   `;
   document.head.appendChild(st);
 })();
+
+/**
+ * Model C card (REVIEW only). Everything comes from scanRecord.triage, i.e.
+ * what the triage service actually answered: decision, rationale, per-finding
+ * decisions and its identity. A stub (engine "heuristic") is labelled as one.
+ * Advisory: it never changes the verdict; the admin decides.
+ */
+function renderModelC(tri, { compact = false } = {}) {
+  const note = '<div class="mcs-modelc-note">Advisory: Model C never changes the verdict. An admin approves or rejects every REVIEW.</div>';
+  const p = txt => `<p style="margin:0.5rem 0;color:var(--text-2);font-size:0.875rem;">${txt}</p>`;
+  let body;
+  if (!tri) {
+    body = p('Model C is turned off for this scan. The submission goes to the admin review queue.');
+  } else if (tri.status !== 'ok' || !tri.recommendation) {
+    const what = tri.status === 'unavailable' ? 'is not running' : `returned ${escapeHtml(tri.status)}`;
+    body = p(`Model C ${what}${tri.error ? ` (${escapeHtml(tri.error)})` : ''}. The verdict stands; the admin decides without Model C's advice.`);
+  } else {
+    const rec = tri.recommendation;
+    const a = tri.analyzer || {};
+    const stub = a.engine !== 'model';
+    const badge = stub
+      ? '<span class="mcs-sim-badge" title="scripts/model_c_stub.py: fixed answers, not the trained model">STUB</span>'
+      : realAnalysisBadge('Trained Model C served over the analyzer contract. Advisory only.');
+    const colour = { reject: '#f87171', approve: '#4ade80', uncertain: '#fbbf24', confirm: '#f87171' };
+    const rows = (rec.per_finding || []).map(f => `<tr>
+        <td><code class="mcs-hash-short">${escapeHtml(String(f.finding_id || '').slice(7, 19))}</code></td>
+        <td>${escapeHtml(f.slot || '')}</td><td>${escapeHtml(f.threat || '')}</td>
+        <td style="color:${colour[f.decision] || 'inherit'};font-weight:600;">${escapeHtml(f.decision)}</td>
+        <td>${typeof f.p === 'number' ? f.p.toFixed(2) : ''}</td></tr>`).join('');
+    body = `
+      ${p(`Recommendation: <strong style="color:${colour[rec.decision] || 'inherit'}">${escapeHtml(rec.decision)}</strong> ${badge}`)}
+      ${rows ? `<table class="mcs-modelc-table" style="width:100%;font-size:0.8rem;border-collapse:collapse;margin:0.25rem 0 0.5rem;">
+        <thead><tr style="text-align:left;color:var(--text-3);"><th>Finding</th><th>Analyzer</th><th>Threat</th><th>Model C</th><th>p</th></tr></thead>
+        <tbody>${rows}</tbody></table>` : ''}
+      ${compact ? '' : `<details style="font-size:0.8rem;color:var(--text-2);"><summary>Rationale and model identity</summary>
+        <pre style="white-space:pre-wrap;margin:0.4rem 0;">${escapeHtml(rec.rationale)}</pre>
+        <div>${escapeHtml(a.id || 'model_c')} ${escapeHtml(a.version || '')} · ${escapeHtml(a.engine || '')} · <code class="mcs-hash-short">${escapeHtml(String(a.artifact_hash || '').slice(0, 23))}…</code></div>
+      </details>`}`;
+  }
+  return `
+    <div class="mcs-modelc-panel" data-testid="model-c-card">
+      <div class="mcs-modelc-icon">🤖</div>
+      <div style="flex:1;min-width:0;">
+        <strong>Model C — verification (advisory)</strong>
+        ${body}
+        ${note}
+      </div>
+    </div>`;
+}
 
 function escapeHtml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

@@ -12,7 +12,124 @@ Sections:
 ---
 
 ## 1. Pipeline and integration
-_To be filled in by Muhammad (`handoff/INTEGRATION_PREP_BRIEF.md`, tasks 1–2)._
+
+Owner: Muhammad. Branch `final1/integration`, policy-v8. Requirement links: `fyp/TRACEABILITY.md`.
+
+### 1.1 Run of 2026-12-03 (MacBook, Apple M4, macOS 26.2, Node 25.6.1, Python 3.13.11)
+
+This run had **no Model A and no Model B**. Neither venv exists on this machine yet, and the Model A v1.3
+weights need the Kaggle download (§1.6). Model C is the stub (`scripts/model_c_stub.py`); the trained model is
+pending (Mustafa). Each result says which analyzers it ran with.
+
+| Suite | Command | Result |
+|---|---|---|
+| Node tests | `node --test --test-concurrency=1 test/*.test.js` | 87 tests: **82 pass, 0 fail, 5 skipped**. The 5 skips need the Model B venv: demo verdicts, API, concurrency, crash recovery, determinism (B-P1…B-P5) |
+| AST analyzer | `cd ast_taint_analyzer && python3 -m pytest` | **341 pass** |
+| CI (GitHub Actions) | `.github/workflows/ci.yml` | the same two suites on every push and PR to `main` and `final1/models-abc`; checked locally on a fresh clone |
+| Conformance :8701 (AST) | `npm run conformance -- --url http://127.0.0.1:8701` | **pass** |
+| Conformance :8704 (Model C stub) | `npm run conformance -- --url http://127.0.0.1:8704` | **pass** (33 checks) |
+| Conformance :8703 (Model A), :8765 (Model B) | same | **not run**: service not installed here (§1.6) |
+| Adversarial | `npm run eval:adversarial` | 20 of 32 as expected. All 12 misses are the same fail-closed REVIEW, `required_analyzer_unavailable` (Model A and B down). None is a wrong PASS or FAIL. Re-run in §1.6 |
+| Browser (E2E) | `npm run test:e2e` (run against the installed Google Chrome; Playwright's own Chromium 1248 is not downloaded) | 16 tests: **11 pass, 3 fail, 2 skipped** (live testbed, needs network). Failures: I-20 to I-22. With Model B installed: see I-31 (14 pass, 3 skipped) |
+
+### 1.1b Run of 2026-12-03 with Model B installed (same Mac)
+
+Model B v8.2 set up from `model_b_service/README.md`: Python 3.13.11 venv (the pinned `torch 2.14.1`,
+`transformers 5.19.0` and `peft 0.21.2` install on 3.13), `js/` extractor, and `microsoft/unixcoder-base` at its
+pinned commit cached once. Model A is still not installed (weights need Kaggle).
+
+| Suite | Configuration | Result |
+|---|---|---|
+| Model B health | `serve.py --port 8765` | `model-b-v8`, hash `sha256:3276ec25…` = the pin in `ruleset.json` |
+| Conformance :8765 (Model B) | | **pass** |
+| Model B parity (`parity_check.py`) | | **not run**: needs the Kaggle dataset `model-b-v8-data` (Talha's release check, §3.2) |
+| Node tests | Model B + AST + Model C stub, **Model A off** (`MCS_ENABLE_MODEL_A=0`, regex stand-in in its slot) | 87 tests: **86 pass, 1 fail** before the fix below; after it, 86 pass and 1 skipped |
+| Node tests | Model B + AST, Model A **missing** (default config) | first run: **3 fail** (`api.test.js`, two submission cases in `resilience.test.js`): every demo scan was a fail-closed REVIEW and each submission waited 5 min for Model A. **Test bug, fixed** (I-29) |
+| Adversarial | Model B + AST, Model A off | **27 of 32 as expected, 0 regressions.** All code cases (p01–p14, t01–t04, s01–s06) and x04 (hidden characters) and x08 (description vs code) pass. The 5 misses are x01–x03, x05, x06: tool-description attacks that only Model A catches, reported as out of scope while it is off |
+
+| id | area | input | expected | actual | result | bug and fix |
+|---|---|---|---|---|---|---|
+| I-29 | test gating (failure) | Model B installed, Model A missing; `api.test.js`, `resilience.test.js` | the tests that expect demo verdicts skip, naming what is missing | they ran and failed (REVIEW instead of PASS; "submissions did not settle") | fail → **fixed** | gates checked only for Model B. `test/model_services.js` now checks both required models (commit `49aeed6`) |
+| I-30 | test gating (edge) | Model A turned off (`MCS_ENABLE_MODEL_A=0`); `pipeline.test.js` demo verdicts | skip: `db-helper`'s expected REVIEW comes from Model A (PMA) | failed: `db-helper` PASS (the regex stand-in does not flag it) | fail → **fixed** | the test now skips when Model A is not the trained model. With Model A on, it runs as before |
+| I-31 | E2E with Model B (Model A off) | `npm run test:e2e`, 17 tests | all that can run here pass | first run 12 pass, 3 fail: the Model A card case (Model A off), the Model C card case (browser 404 for `/favicon.ico`), the watcher case (clicked the first table row, which depends on test order) | fail → **fixed**: **14 pass, 3 skipped** (2 live testbed need network, 1 needs Model A) | the server answers `/favicon.ico` with 204; the watcher test picks the Weather Tools row by name; the Model A card case skips when Model A is off |
+
+### 1.2 Integration cases (automated)
+
+| id | area | input | expected | actual | result | bug and fix |
+|---|---|---|---|---|---|---|
+| I-01 | analyzer down (failure) | analyzer returns HTTP 500 / invalid JSON / a schema-violating result / a changed identity / invalid health / hangs past its timeout / unreachable (`test/orchestrator_failures.test.js`, 8 cases) | slot status `error`, scan completes, never PASS | as expected | pass | |
+| I-02 | fail-closed | a required analyzer did not run (`policy.test.js`) | REVIEW, rule `required_analyzer_unavailable` | REVIEW | pass | |
+| I-03 | coverage (edge) | Go-only server; no tools found; a file over the size limit; a description built at runtime | REVIEW, never PASS | REVIEW with the matching rule | pass | |
+| I-04 | hostile input (edge) | `http://` / unknown host / git-option injection in a ref / path traversal in an upload / symlink (`ingest_security.test.js`, `ingest.test.js`) | refused or dropped; nothing outside the checkout read | as expected | pass | |
+| I-05 | hidden characters (edge) | zero-width characters in a tool description (`ingest_security.test.js`; ADV `x04_zero_width_hidden`) | flagged by the built-in checks, REVIEW | flagged, REVIEW | pass | |
+| I-06 | stderr closed | the AST service's stderr pipe is closed (`services.test.js`) | the service keeps answering | answers | pass | |
+| I-07 | B-P6: parent killed (failure) | a service started by the launcher; the parent is killed with SIGKILL | the service stops within 10 s | stopped | pass | B-P6 (§3.2). Fixed with `service_guard.js`. With the old start-up code this test fails |
+| I-08 | B-P6: clean stop | `stopLocalAnalyzers()` | the launched service stops | stopped | pass | |
+| I-09 | B-P6: closed stderr | the launcher stops reading a service's stderr; the service writes to stderr on every analyze (`test/fixtures/stderr_service.py`) | analyze keeps returning 200 | 200 three times | pass | With the old start-up code this test fails |
+| I-10 | B-P6: real marketplace | `npm start`, then the marketplace process is killed with SIGKILL (manual) | the AST service on :8701 stops, the port is free | stopped, port free | pass | |
+| I-11 | Model C advisory (FR-5.8) | every demo server (with and without bait) and every adversarial case, Model C off vs on; the stub recommends reject, then approve (`test/model_c.test.js`) | policy (verdict, reasons, scores) identical; triage runs only on REVIEW | identical on all cases | pass | Checked that the test fails when Model C is allowed to change the verdict |
+| I-12 | Model C down (failure) | REVIEW cases with `MODEL_C_URL` pointing at a port where nothing listens | scan completes, `triage.status = unavailable`, verdict unchanged | as expected | pass | |
+| I-13 | Model C contract | the stub on :8704 through the conformance suite | valid health and result, deterministic | pass | pass | |
+| I-14 | policy-v8: Model A poison | trained Model A, `tool_poisoning` 0.90 high | FAIL, rule `model_a_poison_fail` | FAIL | pass | |
+| I-15 | policy-v8: poison stand-in (edge) | the same finding from the regex stand-in (`fallbackUsed`) | `model_a_poison_fail` does not fire | does not fire | pass | |
+| I-16 | policy-v8: PMA alone | `preference_manipulation` 0.95 high | REVIEW, effective score 0.74 | REVIEW, 0.74 | pass | Without the rule: FAIL |
+| I-17 | policy-v8: PMA + poison | PMA 0.74 and poison 0.97 on the same server | FAIL (the poison decides) | FAIL | pass | |
+| I-18 | policy-v8: wording rule alone | Model A `indicator_rule` finding at scores 0.1 / 0.4 / 0.95 | REVIEW every time; never `model_a_poison_fail` | REVIEW | pass | Without the rule: 0.95 FAILs and 0.1 PASSes |
+| I-19 | policy-v8: description vs code alone | `metadata_mismatch` at 0.1 / 0.55 / 0.9 | REVIEW every time | REVIEW | pass | Without the rule: 0.9 FAILs |
+
+### 1.3 Browser tests (E2E), run of 2026-12-03
+
+11 of 16 pass: login gate; FAIL preset; REVIEW preset → admin queue → note required → approve; a publisher cannot
+decide on someone else's submission; login at `/login`; the four live scan-page streams; external verifier never
+onboards; attacker-controlled listing text is never executed.
+
+| id | test | result | why |
+|---|---|---|---|
+| I-20 | `gate.spec.js` PASS preset: approved and in the catalog | fail (environment) | needs Model B: without it the scan is REVIEW (`required_analyzer_unavailable`). Re-run in §1.6 |
+| I-21 | `watcher_verifier.spec.js` watcher: bait-and-switch suspends the listing | fail (environment) | the listing was `rejected`, not `suspended`, because `weather-tools` was never approved in this run (same cause as I-20). Re-run in §1.6 |
+| I-22 | `scan.spec.js` "Model A is not part of this iteration" | fail (**stale test**) | Model A is now in the pipeline. **Fixed:** the test now expects a Model A card, and a new case checks that a REVIEW scan shows the Model C card marked advisory. Both pass |
+| I-23 | the four scan-page streams, run on their own | fail (harness only) | real Chrome logs a 404 for `/favicon.ico` (the site has none) on the first page of a fresh browser. Playwright's bundled browser does not request it. In the full run they pass |
+
+### 1.4 UI checks (manual, 2026-12-03, marketplace with the Model C stub)
+
+| id | check | result |
+|---|---|---|
+| I-24 | REVIEW scan (`docs-helper`): Model C card shows the decision, STUB badge, rationale and model identity | pass |
+| I-25 | Model C card with per-finding decisions; Model C not running | pass (rendered from the record, no hard-coded text) |
+| I-26 | Model A evidence on a finding: key sentence, indicators, normalisation, scores; PMA "held to REVIEW" note; desc_capability claim | pass (rendered from a record with these fields) |
+| I-27 | Verify page, MCP Endpoint Inspector: the response was a hard-coded `verdict: "PASS"` with fake hashes | **fixed**: the response now comes from a real `/verify-external` scan; only the MCP transport is simulated (FR-10.6 is Final-2) |
+| I-28 | Admin review queue: a REVIEW submission (`docs-helper`) shows the evidence and Model C's advice, marked advisory, next to the approve/reject buttons | pass |
+
+### 1.5 Clean-clone check (2026-12-03)
+
+A fresh clone of `final1/integration` into an empty folder, following `README.md` only (Setup, then one scan).
+Done by the integration side, not by the authors of the analyzers, on the same Mac as §1.1.
+
+| id | step | result | README fix |
+|---|---|---|---|
+| CC-1 | `git clone`, `npm install` | pass (120 packages, 2 s) | |
+| CC-2 | `npm run seed` | pass (59 servers, 5 users) | |
+| CC-3 | Model B venv | not run here (~1 GB of downloads); the README step is unchanged | added that `requirements.txt` was tested with Python 3.14 |
+| CC-4 | Model A venv + weights | **missing from the README** | added: Model A setup and where the v1.3 weights go (details in `model_a_service/README.md`) |
+| CC-5 | `npm start` | pass. The log names each analyzer it could not start (Model A, Model B, Model C) | README said only AST and Model B are started; now lists all four ports and what happens when one is missing |
+| CC-6 | first-start seeding | the server seeds the **real** servers from `real_demo.json` (needs network), not the three `demo_servers/` | README corrected; the fixtures need `MCS_SEED_FIXTURES=1` |
+| CC-7 | one scan (`mcp-git-vulnerable`) | REVIEW under policy-v8, `required_analyzer_unavailable` (A and B not installed); Model C triage `unavailable` | as documented |
+| CC-8 | stop the server | the AST service it started stopped with it; nothing left on :8701 | (B-P6 fix) |
+| CC-9 | README accuracy | "How a scan works" still said policy-v4 and "Model A: heuristic stand-in"; no Model C port; no CI badge | updated to policy-v8, Model A :8703, Model C :8704, built-in analyzers listed; CI badge added |
+
+Found on the way: the cap message read "no corroborating **undefined** flow" (it used a field the v7 rules no
+longer set). Fixed and tested (`policy.test.js`, "a capped finding names the analyzers …").
+
+**Still to do:** the same check by a teammate on a different machine, with Model B and Model A installed (§1.6).
+
+
+### 1.6 Still to run: full check with every model
+
+Model B is now installed on this Mac (§1.1b). Still needed: the Model A venv and v1.3 weights (Kaggle `muhammadtalhaqamar/model-a-v13`, 715 MB, Kaggle access from
+Talha), and Model C from Mustafa (or the stub). Then:
+`npm test` (expect 87 of 87, no skips), `npm run conformance` for :8701 / :8703 / :8704 / :8765,
+`npm run test:e2e`, `npm run eval:adversarial` (expect 32 of 32), `node scripts/verify_real_demo.js` (17 of 17;
+it records policy-v8 in `src/mcpsecure/real_demo.json`), and B-P6 (§3.2) with Model A.
 
 ---
 
@@ -124,7 +241,7 @@ Run with no analyzers already listening on :8701 / :8703 / :8765, so the tests s
 | B-P3 | concurrency | 6 submissions at once | processed one at a time, correct verdicts | as expected | pass | |
 | B-P4 | crash recovery (failure) | server killed mid-scan, then restarted | submission re-queued and completed | completed | pass | |
 | B-P5 | determinism | a real repository at a pinned commit, scanned twice | identical results | identical | pass | |
-| B-P6 | leftover analyzers (failure) | the same 5 tests, with analyzers left over from an earlier run whose parent process has exited | tests pass, or a clear "analyzer down" | **first run: 3 of 5 failed.** Model A on :8703 still answered `/v1/health` but every analyze call failed with `BrokenPipeError`, so scans went to REVIEW (`required_analyzer_unavailable`) | **fail (bug)** | **Bug:** analyzers started by `local_services.js` (stderr piped to the parent) keep running when the parent exits. Their next stderr write fails, but health still says OK. The fail-closed policy kept verdicts safe (REVIEW, never PASS). Workaround: stop the leftovers (`lsof -iTCP:8701,8703,8765`); after that, 5 of 5 pass. **Fix: pending** (stop children on exit, and make the services ignore a closed stderr) |
+| B-P6 | leftover analyzers (failure) | the same 5 tests, with analyzers left over from an earlier run whose parent process has exited | tests pass, or a clear "analyzer down" | **first run: 3 of 5 failed.** Model A on :8703 still answered `/v1/health` but every analyze call failed with `BrokenPipeError`, so scans went to REVIEW (`required_analyzer_unavailable`) | **fail (bug)** | **Bug:** analyzers started by `local_services.js` (stderr piped to the parent) keep running when the parent exits. Their next stderr write fails, but health still says OK. The fail-closed policy kept verdicts safe (REVIEW, never PASS). Workaround: stop the leftovers (`lsof -iTCP:8701,8703,8765`); after that, 5 of 5 pass. **Fixed** (commit `1293867`, §3.2 step 3): every analyzer runs under `src/mcpsecure/orchestrator/service_guard.js`, which stops it when the parent exits (SIGKILL included) and holds its stderr. Regression tests I-07…I-09 in §1. Re-run this row with Model A in the full check (§1.6) |
 
 ### 3.4 Model evaluation on the locked test sets (Kaggle `model-b-v8`, scored once)
 
