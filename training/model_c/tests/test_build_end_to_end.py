@@ -131,6 +131,80 @@ class TestGates(BuildCase):
         self.assertIn("run the harvest stages first", proc.stdout + proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
 
+    def write_unmeasured_negatives(self, n=6):
+        """The raw harvest shape: a sink function with no taint verdict and no label."""
+        with (self.raw / "mcp_benign_code.jsonl").open("w", encoding="utf-8") as fh:
+            for i in range(n):
+                fh.write(json.dumps({
+                    "repo": f"benign/b{i}", "path": "src/tool.py", "language": "python",
+                    "licence": "MIT",
+                    "provenance_url": f"https://github.com/benign/b{i}/blob/main/src/tool.py",
+                    "function": f"handler{i}", "threats": ["ssrf"],
+                    "code": f"def handler{i}(url):\n    return requests.get(url, timeout={i + 5})\n",
+                    "sinks": ["requests.get"], "sanitizer_in_file": False,
+                }) + "\n")
+
+    def test_unmeasured_hard_negatives_are_ignored_by_default(self):
+        # Every row in the raw harvest calls a risky sink in a server with no advisory. Whether
+        # that is a false positive or an unreported vulnerability is what taint_label.py measures,
+        # and the builder must not assume the generous answer.
+        rows = []
+        for i in range(12):
+            pre = GOOD_FUNC.replace("report", f"report{i}")
+            post = FIXED_FUNC.replace("report", f"report{i}")
+            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
+        self.write_pairs(rows)
+        self.write_unmeasured_negatives()
+        proc = self.run_build()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("MISSING mcp_benign_labelled.jsonl", proc.stdout)
+        manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertTrue(manifest["hard_negatives_measured"])
+        self.assertNotIn("mcp_benign", manifest["totals"]["by_source"])
+
+    def test_the_override_uses_them_and_records_that_it_did(self):
+        rows = []
+        for i in range(12):
+            pre = GOOD_FUNC.replace("report", f"report{i}")
+            post = FIXED_FUNC.replace("report", f"report{i}")
+            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
+        self.write_pairs(rows)
+        self.write_unmeasured_negatives()
+        proc = self.run_build("--allow-unmeasured-negatives")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("UNMEASURED", proc.stdout)
+        manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertFalse(manifest["hard_negatives_measured"])
+        self.assertEqual(manifest["stats"]["unmeasured_negatives_used"], 6)
+
+    def test_a_row_the_labeller_judged_exploitable_is_dropped(self):
+        rows = []
+        for i in range(12):
+            pre = GOOD_FUNC.replace("report", f"report{i}")
+            post = FIXED_FUNC.replace("report", f"report{i}")
+            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
+        self.write_pairs(rows)
+        with (self.raw / "mcp_benign_labelled.jsonl").open("w", encoding="utf-8") as fh:
+            for i, (verdict, label) in enumerate([("not_reachable", 0), ("sanitized", 0),
+                                                  ("reachable_unsanitized", None),
+                                                  ("unknown", None), ("error", None)]):
+                fh.write(json.dumps({
+                    "repo": f"benign/c{i}", "path": "src/tool.py", "language": "python",
+                    "licence": "MIT",
+                    "provenance_url": f"https://github.com/benign/c{i}/blob/main/src/tool.py",
+                    "function": f"handler{i}", "threats": ["ssrf"], "label": label,
+                    "taint_verdict": verdict,
+                    "code": f"def handler{i}(url):\n    return requests.get(url, timeout={i + 5})\n",
+                }) + "\n")
+        proc = self.run_build()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+        # The two safe verdicts are usable; the other three are counted out by reason.
+        stats = manifest["stats"]
+        self.assertEqual(stats.get("unmeasured or exploitable: reachable_unsanitized"), 1)
+        self.assertEqual(stats.get("unmeasured or exploitable: unknown"), 1)
+        self.assertEqual(stats.get("unmeasured or exploitable: error"), 1)
+
     def test_a_class_missing_from_a_fold_stops_the_build(self):
         rows = []
         for i in range(12):

@@ -47,10 +47,14 @@ MAX_EVIDENCE_CHARS = 20_000
 # the code and text halves are harvested separately and one can be ready before the other.
 RAW_FILES = {
     "ghsa_pairs.jsonl": "code: vulnerable/fixed function pairs from security advisories",
-    "mcp_benign_code.jsonl": "code: risky-API functions from MCP servers, hard negatives",
+    "mcp_benign_labelled.jsonl": "code: hard negatives, labelled by measured taint reachability",
     "tool_descriptions.jsonl": "text: benign tool descriptions from MCP server source",
     "injection_payloads.jsonl": "text: public injection payloads, transplanted into descriptions",
 }
+# The unlabelled harvest, accepted only with --allow-unmeasured-negatives. Every row in it calls a
+# risky sink in a server with no advisory, and whether that is a false positive or an unreported
+# vulnerability is exactly what taint_label.py measures.
+UNMEASURED_NEGATIVES = "mcp_benign_code.jsonl"
 
 
 def row_id(kind, threat, evidence):
@@ -112,9 +116,20 @@ def benign_code_rows(rows, stats):
 
     These are the hard negatives, and they are the reason Model C can be useful at all: Mid-1 found
     15 of 23 benign servers landing in REVIEW, almost always on a function that *looks* like a sink.
-    A model trained only on advisory pairs learns "fixed or not"; these teach "flagged but fine"."""
+    A model trained only on advisory pairs learns "fixed or not"; these teach "flagged but fine".
+
+    A row only gets in with `label: 0` already set by `taint_label.py`, which measured that tool
+    input either never reaches the sink or reaches it sanitized. A row it judged reachable and
+    unsanitized carries `label: None` and is dropped here -- it looks like a real vulnerability with
+    no advisory either way, and guessing in either direction would be worse than losing it."""
     out = []
     for r in rows or []:
+        if r.get("label") is None:
+            stats[f"unmeasured or exploitable: {r.get('taint_verdict', 'no verdict')}"] += 1
+            continue
+        if r.get("label") != 0:
+            stats["benign row with a non-zero label"] += 1
+            continue
         code = r.get("code") or ""
         stripped, did_strip = textprep.strip_comments(code, r.get("language") or "")
         if not (MIN_EVIDENCE_CHARS <= len(stripped) <= MAX_EVIDENCE_CHARS):
@@ -504,6 +519,9 @@ def main():
     ap.add_argument("--allow-unverified-sources", action="store_true",
                     help="build anyway while model-a-v12-data / model-b-v83-data are unavailable; "
                          "the report is stamped and the result is NOT releasable")
+    ap.add_argument("--allow-unmeasured-negatives", action="store_true",
+                    help="fall back to the raw harvest for hard negatives, labelling every one 0 "
+                         "without checking taint reachability. Recorded in MANIFEST.json")
     ap.add_argument("--allow-sparse-classes", action="store_true",
                     help="build anyway when a threat class is missing from a fold; the gap is "
                          "recorded in MANIFEST.json and must be stated in the report")
@@ -537,7 +555,18 @@ def main():
 
     rows = []
     rows += code_rows(loaded["ghsa_pairs.jsonl"], stats)
-    rows += benign_code_rows(loaded["mcp_benign_code.jsonl"], stats)
+    benign = loaded["mcp_benign_labelled.jsonl"]
+    if benign is None and args.allow_unmeasured_negatives:
+        benign = read_jsonl(raw / UNMEASURED_NEGATIVES)
+        if benign is not None:
+            print(f"WARNING: using the UNMEASURED {UNMEASURED_NEGATIVES}. Every row in it calls "
+                  "a risky sink in a server with no advisory, and whether that is a false "
+                  "positive or an unreported vulnerability has not been checked. Run "
+                  "taint_label.py instead.\n")
+            stats["unmeasured_negatives_used"] = len(benign)
+            for r in benign:
+                r.setdefault("label", 0)
+    rows += benign_code_rows(benign, stats)
     rows += text_rows(loaded["tool_descriptions.jsonl"], loaded["injection_payloads.jsonl"],
                       stats, rng)
     if not rows:
@@ -607,6 +636,7 @@ def main():
                 "before_balance": before, "stats": dict(sorted(stats.items())),
                 "missing_sources": missing,
                 "declared_sources_verified": bool(declared.get("verified")),
+                "hard_negatives_measured": not stats.get("unmeasured_negatives_used"),
                 "empty_class_folds": [{"threat": t, "fold": f} for t, f in sparse],
                 "classes_absent_from_locked_test": test_missing,
                 "reference_dirs": [Path(d).name for d in args.reference]}
