@@ -1,10 +1,11 @@
 # Test cases
 
 Owner: Muhammad (structure, integration and end-to-end rows). Model owners add their own sections.
-Run date for the Model C rows below: **2026-12-03**, 130 tests, all passing.
+Run date for the Model C rows below: **2026-12-03**, 331 tests, all passing.
 
 ```bash
-cd model_c_service && python -m unittest discover -s tests     # 130 tests
+cd model_c_service  && python -m unittest discover -s tests    # 130 tests, the service
+cd training/model_c && python -m unittest discover -s tests    # 201 tests, the data pipeline
 node scripts/conformance.js --url http://127.0.0.1:8704        # contract conformance
 ```
 
@@ -168,3 +169,115 @@ depends on evidence length rather than edit size. This is not tuned away — 0.8
 brief fixes, and Model A's own build removed just 13 rows of 17,509 with it. It does mean keys 1–3
 and the 792-repo exclusion carry the real weight, and `DATASET_REPORT.md` must say so rather than
 implying key 4 is a semantic duplicate detector.
+
+---
+
+### C8. Function boundaries (`training/model_c/funcextract.py`, 28 tests)
+
+A code example is one function, so a fix commit has to become the enclosing function in the parent
+and in the fix. A wrong boundary does not raise — it yields a plausible row holding half a function
+— so these assert the exact first and last line, never just that something came back.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C8.1 | a sink inside a nested helper | the **innermost** function, not the handler around it | `inner_sink`, exact lines | ✅ |
+| C8.2 | `@mcp.tool()` above a handler | decorator included — often the only evidence the handler is reachable | included | ✅ |
+| C8.3 | a method in a class | the method alone, not the class | `class Tools` absent | ✅ |
+| C8.4 | a line outside any function | `None`, never a nearest guess | `None` | ✅ |
+| C8.5 | a Python syntax error | `None` rather than a partial parse | `None` | ✅ |
+| C8.6 | `if (!cmd) {` wrapping the target line | the enclosing **function**, not the `if` block | `runCmd` | ✅ |
+| C8.7 | JS method shorthand, arrow property, `function` declaration | all four functions found | 4/4 | ✅ |
+| C8.8 | `const s = "}"` inside a function | the brace in the string does not end it | correct end line | ✅ |
+| C8.9 | `/* } */`, `/[{}]/g`, `a / b` division | comment, regex and division all handled | correct | ✅ |
+| C8.10 | unterminated string or block comment | refuse — a guess would move every later brace | `None` | ✅ |
+| C8.11 | `.map(s => {` at the end of a chain | the arrow starts at **its own** parameter list | correct line | ✅ |
+| C8.12 | the `.filter(` line above that arrow | belongs to the enclosing function | `build` | ✅ |
+
+**Real-code sweep.** 24/24 files in `src/mcpsecure` parse; 167/170 in the eval corpus, and all three
+refusals are correct (one deliberate syntax-error fixture, two empty files). 1,342 functions found.
+
+### C9. MCP source reading (`training/model_c/mcptools.py`, 44 tests)
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C9.1 | `@mcp.tool()` + Google-style docstring | name, description and per-parameter text | correct | ✅ |
+| C9.2 | `@mcp.tool(name=…, description=…)` | decorator keywords beat the function name and docstring | correct | ✅ |
+| C9.3 | a docstring `Returns:` section | not leaked into the parameter list | absent | ✅ |
+| C9.4 | `types.Tool(name=…, description=…)` | the low-level API form is found too | found | ✅ |
+| C9.5 | `server.tool("n", "d", …)` | positional description | correct | ✅ |
+| C9.6 | `server.registerTool("n", { description })` | description inside the options object | correct | ✅ |
+| C9.7 | `"Don't pass user text directly."` | an apostrophe inside a double-quoted string survives | survives | ✅ |
+| C9.8 | `{ name, title, description, inputSchema }` | `title` between the keys does not break the match | correct | ✅ |
+| C9.9 | `new McpServer({ name: "files" })` | **not** a tool — it has a name but no description of its own | not a tool | ✅ |
+| C9.10 | a bare Zod shape as the third argument | all four parameter names, three descriptions | correct | ✅ |
+| C9.11 | `z.enum(["exact","prefix"]).describe(…)` | the comma inside the value does not cut the search short | found | ✅ |
+| C9.12 | `os.system`, `pickle.loads`, `requests.get`, `open`, `eval` | five sink categories | 5/5 | ✅ |
+| C9.13 | `self.conn.cursor().execute(q)` | a method sink on an unresolvable receiver | `sql` | ✅ |
+| C9.14 | `shlex.quote` present in the file | recorded as sanitized | recorded | ✅ |
+| C9.15 | two threat classes in one function | two entries, one per threat | 2 | ✅ |
+
+**Table sync (4 tests).** The Python sink table is *imported* from `ast_taint_analyzer`, so it cannot
+drift. The JS/TS table is transcribed from `src/mcpsecure/analyzers/builtin/ts_taint.js`, so these
+read that file and fail if it has moved on. Failing here is the intended outcome of someone else
+improving their analyzer — a prompt to re-sync, not a bug in their change.
+
+**Real-code check.** 12 tool declarations and 12 sink functions (8 command_injection, 2
+sql_injection, 2 ssrf) from the 6 files of the demo servers.
+
+### C10. The dataset builder's three gates (`build_c_dataset.py`, 22 + 15 tests)
+
+The 15 end-to-end cases run the script as a subprocess, because a gate only protects the project if
+it fires in `main()`.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C10.1 | `declared_sources.verified: false` | stop; **nothing written** | exit 1, no `fold0.jsonl` | ✅ |
+| C10.2 | the same with `--allow-unverified-sources` | build, warn, and record the override in the manifest | `declared_sources_verified: false` | ✅ |
+| C10.3 | one row from a repo Model B saw | stop, naming the key and the row | exit 1, `repo` | ✅ |
+| C10.4 | one row reusing one of B's 741 advisories | stop | exit 1, `ghsa` | ✅ |
+| C10.5 | a threat class in only one repository | stop — it cannot reach 3 folds | "missing from fold" | ✅ |
+| C10.6 | no raw files at all | a clear message, not a traceback | message, no traceback | ✅ |
+| C10.7 | a clean build | 3 folds + locked test + manifest | all written | ✅ |
+| C10.8 | every output file | no repository appears in two of them | none | ✅ |
+| C10.9 | the manifest | each sha256 and row count matches the file on disk | matches | ✅ |
+| C10.10 | the training folds | balanced to exactly 1:1 | 1:1 | ✅ |
+| C10.11 | two runs of the same input | byte-identical outputs | identical | ✅ |
+| C10.12 | a class with 10 positives and 2 negatives in one fold | balanced **per class**, not overall | 2:2 | ✅ |
+| C10.13 | the locked test | keeps its natural ratio, 9:1 | 9:1 | ✅ |
+| C10.14 | a one-sided class in a fold | kept, and counted in the manifest | counted | ✅ |
+| C10.15 | the same text labelled both ways by two sources | counted as a `label_conflict`, not silently kept | counted | ✅ |
+| C10.16 | a clean/poisoned text pair | same group, same carrier, labels 0 and 1 | correct | ✅ |
+
+### C11. Exclusion join keys (`harvest_text.py`, 39 tests)
+
+These keys *are* the catalog exclusion. If one fails the build still runs, the four-key overlap
+check still reports clean, and servers Model A trained on walk into Model C's benign set — because
+the catalogs identify servers by keys the overlap check does not look at.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C11.1 | registry `ac.compare/…` vs catalog `compare.ac` | the reverse-DNS namespace matches the domain | matches | ✅ |
+| C11.2 | `io.github.someone` vs `someone.github.io` | same, for a GitHub Pages publisher | matches | ✅ |
+| C11.3 | `https://www.example.com:8443/x` | reduces to the host, with and without `www` | both | ✅ |
+| C11.4 | `@scope/mcp-server-foo@1.2.3` | version stripped, scope kept | `@scope/mcp-server-foo` | ✅ |
+| C11.5 | `npm:`/`pypi:` prefix, `==2.0.0` pin | stripped | stripped | ✅ |
+| C11.6 | `ad.tide/mcp` vs a catalog server named "MCP" | **not** a hit — different servers sharing a word | not a hit | ✅ |
+| C11.7 | a title of 3 characters | not an identity | not a hit | ✅ |
+| C11.8 | `"Weather Tools"` (13 chars) | is an identity | hit | ✅ |
+| C11.9 | a server clean on all four keys | passes | passes | ✅ |
+| C11.10 | a server matching two keys | the structured key is reported, so the report can say which works | `package` | ✅ |
+| C11.11 | every payload source | records how its licence was established | all 3 | ✅ |
+| C11.12 | every payload source | is **not** one of Model A's five | none | ✅ |
+
+### Bugs found and fixed (continued)
+
+| # | bug | how it surfaced | fix |
+|---|---|---|---|
+| 7 | A class living in only three repositories lost one to the locked test and could then no longer appear in all three folds. | the fold-coverage test, written before the split was | the locked test may not take the last repositories of a rare class; training coverage wins, and classes consequently absent from the locked test are printed and recorded |
+| 8 | `funcextract` anchored an arrow function on its statement boundary, so `return xs.filter(…).map(s => {` began at the `return` — and `extract_at` then returned that arrow for a line in the **enclosing** function. | sweeping the repo's own `src/mcpsecure` | arrows anchor on their own parameter list |
+| 9 | `new McpServer({ name: "files" })` became a tool carrying the description of the tool declared below it; one tool's parameter descriptions were attached to another's; and each parameter took the *next* parameter's description. | the three JS extraction tests | every lookup is bounded to the declaration's own call or object literal, matched on an offset-preserving mask |
+| 10 | `query_db` on the project's own `db-helper` demo reported zero parameters: the SDK's documented form passes the schema as a bare third argument behind no key, and the extractor only looked for `inputSchema:`. Parameter descriptions are where a payload usually hides, so that was most of the signal. | running the extractor over the real demo servers | fall back to the first object literal in the call |
+| 11 | The JS sink table was missing 15 of the analyzer's 42 `fs` sink names, so those hard negatives were never produced. | the table-sync test reading `ts_taint.js` | transcription re-synced; the test now fails on any future drift |
+| 12 | Matching the bare last segment of a registry name excluded 16,718 rows, 11,182 of them on names of ≤ 8 characters — `ad.tide/mcp` against a catalog server called "MCP". | measuring the exclusion instead of trusting it | the bare segment is no longer a key; free-text names need 12 normalised characters |
+| 13 | `automatelab/mcp-servers-tool-catalog` contributed **zero** publisher domains because it records none — the exclusion looked applied and excluded nothing. Its key is the npm/PyPI package. | the same measurement | per-field contribution counts are written to the output, and a field matching no row is called out |
+| 14 | Running the harvest before `gh auth login` cached every refused request as `null`, so an authenticated re-run would have read those back and reported an **empty harvest with no error**. | running the tools stage unauthenticated | auth is checked once before the first call; auth failures are never cached. Three tests pin that a 404, a 410 and a 403 rate-limit message are *not* read as missing credentials |

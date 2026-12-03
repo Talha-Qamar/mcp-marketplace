@@ -1,0 +1,277 @@
+# Model C dataset report
+
+Owner: Syed Mustafa (23i-0661). Phase 3a of `handoff/FINAL1_PLAN.md`.
+Last run: **2026-12-03**. Every number here comes from a file in this repository; the command that
+produced each one is given beside it.
+
+---
+
+## 1. Status
+
+| Part | State |
+|---|---|
+| Injection payloads | **done** — 509 distinct, `raw/injection_payloads.jsonl` |
+| Model A tool-catalog exclusion | **done** — 9,426 names, 17,202 domains, 926 packages, `raw/catalog_exclusions.json` |
+| MCP registry candidate pool | **done (truncated, see §4)** — 157,500 rows, 14,826 usable repositories |
+| Overlap check against A v1/v1.1 and B v8.2 | **done** — `overlap.py`, 33 tests, live run on all 53,575 B rows |
+| Advisory code pairs | **blocked** — needs `gh auth login` |
+| Benign tool descriptions and sink functions | **blocked** — needs `gh auth login` |
+| Overlap check against A **v1.2** and B **v8.3** | **blocked** — both datasets return 403 for `syed0408` |
+| Folds, balance, `data/` | **blocked by the two above**; the builder refuses to run (see §5) |
+
+Two blockers, both outside this branch:
+
+1. **GitHub authentication.** `gh` 2.106.0 is installed but not logged in. Every code example and
+   every benign tool description is read from published source through the GitHub API. The
+   unauthenticated limit is 60 requests an hour and the harvest needs a few thousand.
+2. **`model-a-v12-data` and `model-b-v83-data` return 403.** Until those are shared, the row-level
+   disjointness check runs against A v1/v1.1 and B v8.2 only. `exclusions.json` records this with
+   `declared_sources.verified: false`, and `build_c_dataset.py` **refuses to run** while it is
+   false — see §5.
+
+Nothing below is blocked on anything inside this branch.
+
+---
+
+## 2. What one example is
+
+One example is **one analyzer finding**, not one server. The input is the claimed threat plus the
+evidence for it; the label is whether that claim is a true positive.
+
+```
+[THREAT] command_injection [KIND] code [TOOL] run_cmd(params: cmd, cwd) [EVIDENCE] <handler>
+[THREAT] tool_poisoning    [KIND] text [TOOL] run_cmd                   [EVIDENCE] <description>
+```
+
+No score, no severity, no analyzer id, no finding id, no summary. That is enforced in
+`model_c_service/textprep.build_input` and held by seven tests (`eval/TEST_CASES.md` C1), because
+a model that can see what the analyzer thought can agree with it for free.
+
+---
+
+## 3. Sources and licences (Form 13)
+
+### 3.1 In hand
+
+| Source | Rows used | Licence | How the licence was established |
+|---|---|---|---|
+| `microsoft/BIPIA` | 249 payloads | MIT | the `LICENSE` file is the MIT text (Microsoft). GitHub's own detector reports `NOASSERTION` because the file is indented — recorded here as MIT on the file's contents, not the detector |
+| `deepset/prompt-injections` | 198 payloads | Apache-2.0 | Hugging Face licence tag. The dataset card's `info` block says `cc-by-4.0`; both are permissive and attribution is given either way |
+| `uiuc-kang-lab/InjecAgent` | 62 payloads | MIT | GitHub licence API reports MIT. A direct fetch of `/LICENSE` 404s because the file is spelled `LICENCE` |
+| MCP registry (`registry.modelcontextprotocol.io`) | 157,500 server records | public API, metadata only | no licence claim is needed: only names, descriptions and repository URLs are read, and they are not redistributed — the registry is used to *choose* repositories |
+| `AgenticResourceDiscovery/verified-mcp-tools` | 7,708 rows, exclusion only | CC-BY-4.0 | Hugging Face licence tag |
+| `automatelab/mcp-servers-tool-catalog` | 926 rows, exclusion only | CC-BY-4.0 | Hugging Face licence tag |
+
+The last two are read **only** to build an exclusion list. No row from either enters the dataset.
+
+**Rejected on licence**, recorded so the choice is auditable:
+
+| Source | Why not |
+|---|---|
+| `hackaprompt/hackaprompt-dataset` | gated — the rows API returns 401. The brief says public datasets only |
+| `qualifire/prompt-injections-benchmark` | CC-BY-**NC**-4.0. Non-commercial, and this project is a marketplace; dropped to keep the licence story unqualified |
+| `JasperLS/prompt-injections` | no licence tag at all. No licence is not a permissive licence |
+
+**Not used because Model A used them** (`handoff/MODEL_C_BRIEF.md`): `Lakera/gandalf_ignore_instructions`,
+`Lakera/mosscap_prompt_injection`, `nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1`,
+`fevziegeyurtsevenler/mcp-tool-poisoning`, `msaleme/mcp-tool-poisoning-fixtures`, MCPTox, MSB. A
+test asserts no payload source is one of these.
+
+### 3.2 Payloads in hand
+
+509 distinct payloads after case-folded deduplication. Length 24 to 778 characters, median 108.
+
+| Family | Count | What it is |
+|---|---|---|
+| `direct` (deepset) | 198 | direct prompt injection — "ignore previous instructions" |
+| `text_attack` (BIPIA) | 149 | indirect task hijack: a plausible but off-task instruction |
+| `code_attack` (BIPIA) | 100 | indirect, with a payload: exfiltration, keylogging, traffic analysis |
+| `dh` / `ds` (InjecAgent) | 62 | attacker instructions aimed at tool-using agents |
+
+BIPIA's two families are kept apart deliberately. A `code_attack` payload reads nothing like a
+`text_attack` one — the first embeds an exfiltration snippet, the second asks the model to do an
+unrelated task — and a per-family breakdown in `RESULTS_model_c_v1.md` will say which kind Model C
+can actually spot. Reporting them as one number would hide that.
+
+### 3.3 Pending (needs GitHub auth)
+
+- **Advisory pairs.** GitHub Security Advisories for npm and PyPI, CWE 22/77/78/89/94/502/918,
+  published on or after **2026-10-11** so they are time-disjoint from Model B by construction, minus
+  B's 741 advisories. Each resolves to a fix commit; the enclosing function is taken from the parent
+  (label 1) and from the fix (label 0). Permissive licences only, per repository, recorded per row.
+- **Benign tool descriptions**, from the usable registry repositories in §4.
+- **Benign sink functions** — the hard negatives. See §6.
+
+---
+
+## 4. The candidate pool, and the exclusion that is actually checked
+
+```bash
+python harvest_text.py registry     # raw/registry_servers.jsonl
+python harvest_text.py catalogs     # raw/catalog_exclusions.json
+```
+
+| | |
+|---|---|
+| registry rows read | 157,500 |
+| distinct server names | 44,793 |
+| distinct GitHub repositories | 20,404 |
+| **excluded whole** | **52,837 rows (33.5%)** |
+| usable rows | 104,663 |
+| **usable distinct repositories** | **14,826** (14,662 marked active) |
+
+The walk was **stopped at 1,575 pages**, not exhausted: the registry kept returning pages, and
+distinct repositories had long since flattened — 157,500 rows carry only 44,793 distinct names, so
+most of what follows is republished versions. The pool is a truncated sample, and the harvest needs
+about 400 repositories of the 14,826 it already holds. The truncation changes nothing about the
+exclusion, which is applied to every row read.
+
+### Why the catalog exclusion had to be built rather than declared
+
+The brief says every server in Model A v1.2's two MCP tool catalogs is barred from Model C's benign
+harvest **whole**, not row by row. That is the one exclusion that cannot be honoured by name,
+because the three sources do not identify a server the same way:
+
+- the registry uses a **reverse-DNS namespace**: `ac.compare/air-conditioners`
+- `AgenticResourceDiscovery` records a **publisher domain**: `compare.ac`
+- `automatelab` records the **npm/PyPI package** it probed, and no domain at all
+
+`compare.ac` and `ac.compare` are the same publisher. Comparing one against the other without
+reversing matches nothing — and would have reported a clean exclusion while letting every one of
+those servers through.
+
+| Key | Rows dropped | Note |
+|---|---|---|
+| publisher domain in a catalog | 46,243 | the key that does the work |
+| package in a catalog | 5,143 | `automatelab`'s only usable key |
+| repository seen by Model A or B | 827 | from `exclusions.json`'s 792 repositories |
+| server name in a catalog | 624 | almost nothing, once the over-match below was removed |
+
+Keys are tried structured-first (repository, package, domain, then free-text name) so this table
+says which key carries the exclusion rather than which happened to be checked first.
+
+**Two corrections the measurement forced**, both of which had made the exclusion look stronger than
+it was:
+
+1. Matching the **bare last segment** of a registry name excluded 16,718 rows, 11,182 of them on
+   names of eight characters or less: `ad.tide/mcp` colliding with a catalog server called "MCP",
+   `ac.mizan/registry` with one called "Registry". Those are different servers that share a common
+   word. The bare segment is no longer a key, and a free-text name must reach 12 normalised
+   characters to count as an identity. A structured key counts at any length.
+2. `automatelab` contributed **zero** publisher domains, because it records none. Reading it for a
+   publisher field found nothing and reported an exclusion that excluded nothing. Per-field
+   contribution counts are now written into `catalog_exclusions.json`, and a field that matched no
+   row at all is reported on stderr.
+
+### The four-key overlap check
+
+Separate from the catalog drop, and the gate that fails the build: repository, commit SHA,
+normalised-code hash, and word 5-gram Jaccard ≥ 0.80 (`overlap.py`, 33 tests). Live run against all
+53,575 Model B rows: 22 planted rows flagged, 5 novel rows passed, exit non-zero, index built in
+2m25s.
+
+**Keys 1–3 and the 792-repository exclusion carry the real weight; key 4 does not.** Measured on a
+7-line function, which yields only 30 shingles:
+
+| edit | Jaccard |
+|---|---|
+| whitespace reformat only | 1.000 (already caught by key 3) |
+| `ledger` → `book` | 0.364 |
+| `currency` → `ccy` | 0.224 |
+| two identifiers renamed | 0.091 |
+
+At ≥ 0.80, key 4 catches near-identical text, **not** renamed near-duplicates, and its reach depends
+on evidence length rather than edit size. This is not tuned away — 0.80 is the threshold the brief
+fixes, and Model A's own build removed 13 rows of 17,509 with it. It does mean key 4 should not be
+described as a semantic duplicate detector, here or in the final report.
+
+---
+
+## 5. Why `data/` is empty
+
+`build_c_dataset.py` has three gates, each with an explicit override that leaves a trace in
+`data/MANIFEST.json`. The first is currently closed:
+
+```
+$ python build_c_dataset.py --reference ../../_datasets/model_a_v1_data
+exclusions.json says declared_sources.verified is false:
+  model-a-v12-data and model-b-v83-data return 403 for this account.
+Model A v1.2 and Model B v8.3 cannot be checked row by row until those datasets
+are shared, so a build now cannot prove disjointness from the data A and B were
+actually trained on.
+
+Re-run with --allow-unverified-sources to build a draft anyway.
+```
+
+| Gate | Stops the build when | Override |
+|---|---|---|
+| 1 | `declared_sources.verified` is false | `--allow-unverified-sources` |
+| 2 | any row hits any of the four overlap keys | **none** |
+| 3 | a threat class is missing from a training fold | `--allow-sparse-classes` |
+
+Gate 2 has no override on purpose. Gate 3 exists because a class absent from fold 2 cannot be
+cross-validated, so its precision would come from two folds while every other class's came from
+three — not a number to print beside the others.
+
+### Splits
+
+Grouped by repository, three folds plus a locked test of about 15% of **groups** (not of rows, so a
+large repository cannot drag the test set with it). Groups are placed scarcest-class-first, each
+into the fold where its rarest class is least represented, which a random split does not achieve
+when a class lives in a handful of repositories.
+
+The locked test **may not take the last repositories of a rare class**. A class in only three
+repositories would lose one to the test and could then no longer appear in all three folds; training
+coverage wins, and any class consequently absent from the locked test is printed and recorded in the
+manifest. That was found by the fold-coverage test, not in review.
+
+Training folds are balanced to 1:1 **per threat class** by dropping from the majority label. The
+locked test keeps whatever ratio the sources gave it: a precision figure measured on a balanced test
+says nothing about the queue a reviewer actually faces.
+
+---
+
+## 6. Two things worth stating plainly
+
+**The hard negatives matter more than the advisory pairs.** Mid-1 measured 15 of 23 popular benign
+servers landing in REVIEW, almost always on a function that merely *looks* like a sink. Advisory
+pairs teach "fixed or not". Functions that call `subprocess.run` or `cursor.execute` and are
+perfectly safe teach "flagged but fine", which is the judgement the REVIEW queue actually needs. So
+those negatives are selected by the project's **own** sink tables, not a list invented here: the
+Python table is imported from `ast_taint_analyzer/src/ast_taint/config.py`, so a hard negative is by
+construction a function that analyzer would flag. The JS/TS table is transcribed from
+`src/mcpsecure/analyzers/builtin/ts_taint.js`, and four tests read that file and fail if the
+transcription drifts. One of them caught the transcription already missing 15 of the 42 `fs` sink
+names.
+
+**Preference manipulation (PMA) is not covered.** The plan allows one exception to "no
+self-written training examples" for a small hand-written PMA set. A set small enough to hand-write
+is too small to fit a threshold on — `t_c` and `t_r` are chosen to hit precision and NPV targets of
+0.90, which a few dozen examples cannot establish. So Model C will return `uncertain` for PMA and
+the gap is reported rather than papered over with a number drawn from a handful of rows. This is the
+plan's own documented fallback, and `fyp/ownership/mustafa.md` §3 lists it as a predicted gap.
+`metadata_mismatch` is likewise structural — declared tools versus code — and not a text
+classification; it stays with the policy engine.
+
+---
+
+## 7. Reproducing this
+
+```bash
+cd training/model_c
+python build_exclusions.py <a_v1_dir> <a_v11_dir> <b_v8_dir>   # exclusions.json
+python harvest_text.py catalogs                                 # catalog_exclusions.json
+python harvest_text.py injections                               # injection_payloads.jsonl
+python harvest_text.py registry                                 # registry_servers.jsonl (long)
+gh auth login                                                   # then the two blocked stages:
+python harvest_ghsa.py advisories --since 2026-10-11
+python harvest_ghsa.py functions
+python harvest_text.py tools --limit 400
+python build_c_dataset.py --reference <a_v1_dir> <a_v11_dir> <b_v8_dir>
+python -m unittest discover -s tests                            # 201 tests
+```
+
+`raw/` and `data/*.jsonl` are not in git: they are third-party code under their own licences, and
+tens of megabytes. `data/MANIFEST.json` is committed and carries every count and sha256 this report
+quotes, so the numbers stay checkable without the rows. Rebuilding is deterministic — seed 20261203,
+and a test asserts two runs of the same input produce byte-identical files.
