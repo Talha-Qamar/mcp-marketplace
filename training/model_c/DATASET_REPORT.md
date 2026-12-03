@@ -154,7 +154,43 @@ Each kept advisory is then resolved to its fix commit, and the enclosing functio
 parent commit (label 1) and from the fix (label 0). Permissive licences only, recorded per
 repository.
 
-### 3.5 Still to come
+### 3.5 Licences of the advisory repositories (Form 13)
+
+Measured on the 304 repositories resolved in the first pass. Every advisory row records its
+repository's SPDX id, and anything outside the permissive set is counted and dropped rather than
+quietly kept.
+
+| licence | repos | |
+|---|---|---|
+| MIT | 135 | used |
+| Apache-2.0 | 63 | used |
+| BSD-3-Clause | 13 | used |
+| MPL-2.0 | 4 | used |
+| BSD-2-Clause | 3 | used |
+| ISC | 1 | used |
+| CC0-1.0 | 1 | used |
+| BlueOak-1.0.0 | 1 | used |
+| **NOASSERTION** | **61** | **dropped** |
+| AGPL-3.0 | 9 | dropped |
+| GPL-3.0 | 5 | dropped |
+| LGPL-3.0 | 3 | dropped |
+| LGPL-2.1 | 2 | dropped |
+| EPL-2.0, GPL-2.0, CC-BY-4.0 | 1 each | dropped |
+
+**221 permissive, 83 dropped — 27% of resolved repositories rejected on licence alone.** The largest
+single category is `NOASSERTION`, 20% of the total: no detectable licence, which is not a permissive
+licence. Absence of terms is not consent.
+
+Tabulating this rather than assuming the list was complete caught an incoherence in it. `CC0-1.0`
+(a public-domain dedication) and `BlueOak-1.0.0` (OSI-approved, permissive) were being dropped while
+MIT was kept — the filter was excluding terms *more* generous than the ones it allowed. Both are now
+included, and a test asserts the two harvests' lists have not drifted apart, because two copies of a
+licence policy is one copy too many.
+
+Still excluded deliberately: every GPL and LGPL variant, `EPL-2.0` (file-level copyleft), and
+`CC-BY-4.0` — permissive, but not written for source code.
+
+### 3.5a Still to come
 
 - **Benign tool descriptions**, from the usable registry repositories in §4.
 - **Benign sink functions** — the hard negatives. See §6.

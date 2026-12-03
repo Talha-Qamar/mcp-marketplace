@@ -500,8 +500,11 @@ SKIP_PATH = ("/test/", "/tests/", "/__tests__/", "test_", "_test.", ".test.", ".
 PREFER = ("server", "index", "main", "tools", "tool", "app", "__init__", "mcp")
 MAX_FILES_PER_REPO = 8
 MAX_FILE_BYTES = 400_000
+# Kept in step with harvest_ghsa.OK_LICENCES, which carries the reasoning; a test asserts the two
+# have not drifted, because two copies of a licence policy is one copy too many.
 OK_LICENCES = {"MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "0BSD", "Unlicense",
-               "MPL-2.0", "BSD-3-Clause-Clear", "Zlib", "PostgreSQL", "Python-2.0"}
+               "MPL-2.0", "BSD-3-Clause-Clear", "Zlib", "PostgreSQL", "Python-2.0",
+               "CC0-1.0", "BlueOak-1.0.0"}
 
 
 def _file_rank(path):

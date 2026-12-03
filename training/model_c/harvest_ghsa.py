@@ -51,9 +51,19 @@ CWE_THREAT = {
 ECOSYSTEMS = ("npm", "pip")
 
 # Permissive enough to redistribute a function in a research dataset. Anything else is recorded and
-# dropped by the builder rather than silently kept -- Form 13 wants a licence per source.
+# counted rather than silently kept -- Form 13 wants a licence per source.
+#
+# CC0-1.0 and BlueOak-1.0.0 were missing at first, which made the list incoherent: a public-domain
+# dedication and an OSI-approved permissive licence were being dropped while MIT was kept, so the
+# filter was excluding terms *more* generous than the ones it allowed. Found by tabulating what the
+# licence check actually rejected instead of assuming the list was complete.
+#
+# Still excluded on purpose: NOASSERTION (no licence is not a permissive licence, and it was 20% of
+# the advisory repositories), every GPL and LGPL variant, EPL-2.0 (file-level copyleft), and
+# CC-BY-4.0, which is permissive but was not written for source code.
 OK_LICENCES = {"MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "0BSD", "Unlicense",
-               "MPL-2.0", "BSD-3-Clause-Clear", "Zlib", "PostgreSQL", "Python-2.0"}
+               "MPL-2.0", "BSD-3-Clause-Clear", "Zlib", "PostgreSQL", "Python-2.0",
+               "CC0-1.0", "BlueOak-1.0.0"}
 
 MAX_FILE_BYTES = 400_000      # a 400 KB source file is generated or vendored, not a handler
 MAX_FUNC_CHARS = 20_000       # beyond ~4 windows the tail is unread anyway

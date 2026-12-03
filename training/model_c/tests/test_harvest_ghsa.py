@@ -183,3 +183,32 @@ class TestThreatMapping(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLicencePolicy(unittest.TestCase):
+    """The licence allow-list, which decides what may be redistributed in the dataset."""
+
+    def test_the_two_harvests_agree(self):
+        # Two copies of a licence policy is one copy too many; if they drift, one harvest keeps
+        # rows the other would have dropped and Form 13 stops describing the dataset.
+        import harvest_ghsa
+        import harvest_text
+        self.assertEqual(harvest_ghsa.OK_LICENCES, harvest_text.OK_LICENCES)
+
+    def test_licences_more_permissive_than_mit_are_not_excluded(self):
+        # The incoherence this list had: CC0-1.0 is a public-domain dedication and BlueOak-1.0.0 is
+        # an OSI-approved permissive licence, and both were being dropped while MIT was kept.
+        from harvest_ghsa import OK_LICENCES
+        for spdx in ("CC0-1.0", "BlueOak-1.0.0", "Unlicense", "0BSD", "MIT"):
+            self.assertIn(spdx, OK_LICENCES, spdx)
+
+    def test_no_licence_is_not_a_permissive_licence(self):
+        from harvest_ghsa import OK_LICENCES
+        # 20% of the advisory repositories reported NOASSERTION. Absence of terms is not consent.
+        self.assertNotIn("NOASSERTION", OK_LICENCES)
+        self.assertNotIn("", OK_LICENCES)
+
+    def test_copyleft_stays_out(self):
+        from harvest_ghsa import OK_LICENCES
+        for spdx in ("GPL-2.0", "GPL-3.0", "AGPL-3.0", "LGPL-2.1", "LGPL-3.0", "EPL-2.0"):
+            self.assertNotIn(spdx, OK_LICENCES, spdx)
