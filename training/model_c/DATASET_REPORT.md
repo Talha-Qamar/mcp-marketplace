@@ -180,8 +180,43 @@ python harvest_text.py catalogs     # raw/catalog_exclusions.json
 The walk was **stopped at 1,575 pages**, not exhausted: the registry kept returning pages, and
 distinct repositories had long since flattened — 157,500 rows carry only 44,793 distinct names, so
 most of what follows is republished versions. The pool is a truncated sample, and the harvest needs
-about 400 repositories of the 14,826 it already holds. The truncation changes nothing about the
+about 400 repositories of the ~16,000 it already holds. The truncation changes nothing about the
 exclusion, which is applied to every row read.
+
+### What "a published MCP server" does and does not mean here
+
+The registry is **published, not curated** — anyone may publish to it. So a candidate is exactly:
+listed in the official registry, has a GitHub repository, carries a permissive licence, and is not a
+fork. It is *not* a statement that the server is popular, reviewed or audited. Entries marked active
+and backed by a released npm/PyPI package are preferred, which is a quality nudge and not a
+guarantee.
+
+That is precisely why these functions are not simply labelled safe. An unaudited published server is
+exactly where a real vulnerability sits undiscovered, which is what §6 measures rather than assumes.
+
+### How the 400 are chosen, and the limitation in this run
+
+Candidates are deduplicated by repository, then ordered: active first, package-backed next, and the
+remainder by a hash of the repository slug.
+
+**That third key was alphabetical for this run, and it was wrong.** Alphabetical order takes a
+prefix of the alphabet and so clusters by owner: the first ten repositories read were `0-don`,
+`0000f8`, `007-cloud-star`, `06ketan` **three times**, `076923`, `0design`, `0rkz`, `0x-devc`. On a
+four-owner stand-in, alphabetical order selects eight repositories from *one* owner where hashing the
+slug selects eight across all four.
+
+Two things follow, and they are different in kind:
+
+- **The leak is closed, by grouping.** One author publishing several servers from a template is
+  shared provenance with distinct repository names, which a repository-grouped split would scatter
+  across folds — letting the model recognise the template instead of judging the finding. Splits are
+  therefore grouped by repository **owner**, the stricter reading of the plan's rule (see §5). This
+  holds regardless of how the sample was selected.
+- **The representativeness limitation is real and stated.** This run's first 400 repositories are an
+  alphabetical prefix of the pool, not a spread across it. Rather than discard them, a **second pass
+  over a hash-ordered sample runs beside the first** and both are merged; the builder reads every
+  `tool_descriptions*.jsonl` and `mcp_benign_labelled*.jsonl`. Hash ordering is now the default, so
+  the command in §7 reproduces a spread rather than a prefix.
 
 ### Why the catalog exclusion had to be built rather than declared
 
@@ -390,10 +425,11 @@ python harvest_text.py registry                                 # registry_serve
 gh auth login                                                   # then the GitHub stages:
 python harvest_ghsa.py advisories --since 2024-01-01            # ghsa_index.jsonl
 python harvest_ghsa.py functions                                # ghsa_pairs.jsonl
-python harvest_text.py tools --limit 400                        # tool_descriptions + mcp_benign_code
+python harvest_text.py tools --limit 400                        # hash-ordered sample
+python harvest_text.py tools --limit 400 --suffix _b            # a second pass, optional
 python taint_label.py                                           # mcp_benign_labelled.jsonl (no API calls)
 python build_c_dataset.py --reference <v1> <v11> <v12> <v8> <v83>
-python -m unittest discover -s tests                            # 289 tests
+python -m unittest discover -s tests                            # 312 tests
 ```
 
 `taint_label.py` needs `node` on PATH for the JS/TS half; it reads every file back out of
