@@ -22,8 +22,11 @@ placeholder, and the team fills them in after development is done.
 - `final1/models-abc` holds everything from `feat/model-a`, `feat/model-b-v8`, `feat/ast-taint-analyzer`,
   `feat/pipeline-spec`, `feat/real-demo` and `main`. Those older branches have nothing that isn't in it, so they
   are history only. Don't work on them.
-- `final1/models-abc` is going into `main` as a fast-forward. **After that, everyone branches from `main` and
-  merges back through a pull request.**
+- **`final1/models-abc` is the team's working base until the Final. `main` stays as it is for now.** Everyone
+  branches from `final1/models-abc` and merges back into it through a pull request (Talha reviews). It goes into
+  `main` once the final check passes.
+- `final1/model-c` and `final1/handwritten-a` were cut from an older `final1/models-abc`. Bring them up to date
+  first: `git checkout <branch> && git merge origin/final1/models-abc`.
 
 ## 2. Gaps the panel will look for (from the handbook and the FYP committee's CI/CD notice)
 
@@ -32,7 +35,7 @@ placeholder, and the team fills them in after development is done.
 2. **Commit history per member.** Current commit counts: Talha 36, Muhammad 16, Mustafa 2. Each member commits
    their own work, from their own account, in small commits with clear messages. Don't hand work to someone else
    to commit. Commits a member can't explain earn no credit (§2.2).
-3. **Tagged releases.** There are no tags yet. Tag `v1.0-fyp1-final` on `main` after the final checks (Talha).
+3. **Tagged releases.** There are no tags yet. Tag `v1.0-fyp1-final` after the final checks and the merge into `main` (Talha).
 4. **Every member explains their own module live** (C.14.1): explain it, justify it against one rejected
    alternative, predict what breaks, modify it live. Each member writes `fyp/ownership/<name>.md` themselves.
 
@@ -45,17 +48,17 @@ Brief: `handoff/MODEL_C_BRIEF.md` and `FINAL1_PLAN.md` Phase 3 on `final1/model-
 2. Model card (same layout as `model_b_service/MODEL_CARD.md` and `model_a_service/MODEL_CARD.md`): backbone and
    datasets with licences, what is ours, results, limitations.
 3. Model C rows in `eval/TEST_CASES.md` §4.
-4. Hand the weights and the service interface to Muhammad. Merge through a PR to `main` once CI passes.
+4. Hand the weights and the service interface to Muhammad. Merge through a PR into `final1/models-abc` once CI passes.
 5. `fyp/ownership/mustafa.md` (Model C and the AST analyzer), written by you.
 
 ### 3.2 Muhammad: integration, CI/CD, final checks, UI and demo
-Brief: `handoff/INTEGRATION_PREP_BRIEF.md`. Branch `final1/integration` from `main`, after the merge.
+Brief: `handoff/INTEGRATION_PREP_BRIEF.md`. Branch `final1/integration` from `final1/models-abc`.
 1. **CI/CD first.** Add a GitHub Actions workflow that runs on every push and pull request:
    `npm ci`, `npm test` (the Node tests), and the AST analyzer's pytest (install it with
    `pip install -e "ast_taint_analyzer[dev]"`, where pytest is a dev extra). Tests that need the model services already skip themselves when the venvs aren't installed, so a
    plain CI job runs the rest. A second job that installs Model B, whose adapter is in git, would let the
    demo-verdict tests run in CI too. Model A's weights (715 MB) stay out of git. Add the status badge to
-   `README.md`. Turn on branch protection for `main`: merge by PR only, CI must pass.
+   `README.md`. Run the workflow on pushes and PRs to `final1/models-abc` and `main`. Turn on branch protection for both: merge by PR only, CI must pass.
    - **Deployment:** `[decide as a team: what "deployment" means for us (a hosted demo instance, or a release
      artefact built by CI). Write it here once decided.]`
 2. **Hand-written Model A set:** about 80 items, written by hand (the brief says why). Push to `final1/handwritten-a`.
@@ -80,7 +83,7 @@ Brief: `handoff/INTEGRATION_PREP_BRIEF.md`. Branch `final1/integration` from `ma
    `fyp/ownership/muhammad.md`, written by you.
 
 ### 3.3 Talha: merge, evaluation, report sections, poster
-1. Merge `final1/models-abc` into `main` (fast-forward). Review and merge the teammates' PRs.
+1. Review and merge the teammates' PRs into `final1/models-abc`. Merge it into `main` (fast-forward) after the final check.
 2. Score the hand-written set (v1 vs v1.3) once it lands. Add it to the Model A card and `TEST_CASES.md` A-E13.
 3. `fyp/EVALUATION_PLAN.md`: FYP-2 baselines, benchmarks (MCPTox, MSB, 17 real servers, hand-written set,
    all-advisory run), metrics, and the planned FYP-2 fixes (server-level check for Model A, pre-registered threshold
@@ -97,13 +100,13 @@ Brief: `handoff/INTEGRATION_PREP_BRIEF.md`. Branch `final1/integration` from `ma
 
 | Step | What | Who | Needs |
 |---|---|---|---|
-| 1 | Merge `final1/models-abc` → `main` | Talha | — |
+| 1 | Bring `final1/model-c` and `final1/handwritten-a` up to date with `final1/models-abc` | Mustafa; Muhammad | — |
 | 2 | CI/CD workflow + branch protection | Muhammad | step 1 |
 | 3 | Hand-written set; Model C training | Muhammad; Mustafa | in parallel |
 | 4 | B-P6 fix; C stub + integration; policy rules | Muhammad | step 2 |
 | 5 | Model C weights into the service | Mustafa → Muhammad | C trained |
 | 6 | Full final check + clean-clone check | Muhammad (+ one other member for clean clone) | steps 4–5 |
-| 7 | Tag release; demo video; slides; report | all | step 6 |
+| 7 | Merge into `main`, tag release; demo video; slides; report | Talha; all | step 6 |
 
 Deadlines: `[add the FYP-1 Final date and the date for each step]`.
 
