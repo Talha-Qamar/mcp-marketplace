@@ -115,8 +115,44 @@ operational definition of the hard negatives the training set has to be full of
 | A benign server is wrongly confirmed | a reviewer sees `reject` on something safe | it is advisory — a human still decides, and nothing is signed on Model C's say-so. The bias checks exist to measure this: pairwise vulnerable-vs-its-own-fix accuracy, identifier-renaming counterfactuals, and the false-confirm rate on security-aware benign descriptions |
 | Model C rubber-stamps the analyzer | headline accuracy looks fine and the model is worthless | measured directly as the disagreement rate with the source analyzer on its known false positives. High accuracy with low disagreement is a failure, and the report must say so |
 
-The failure I would watch first is the last one. Everything else is caught by a test or a gate;
-that one looks like success.
+### 3a. The failures that actually happened
+
+The table above is what I predicted. This is what occurred while building Phase 3a, and it is worth
+recording separately because the pattern is not the one I expected. I predicted failures that would
+*announce themselves* — a parity mismatch, a missing weight file, a build error. Every real one was
+silent, and most were caught by something other than the test that should have caught them.
+
+| What broke | Why nothing noticed | What found it |
+|---|---|---|
+| Overlap keys 3 and 4 (content hash, 5-gram) stopped matching for every code row the moment rows gained a `text` field — the hash covered the `[THREAT] … [EVIDENCE]` header, so a candidate could never equal the same code in A's or B's data | the check still ran, still reported "clean on all four keys", and clean is what success looks like | a test written for *unrelated* removal logic kept passing when it should have failed |
+| Every hard negative would have been dropped: advisory rows are paired so their positives already have negatives, and trimming the two sides to equal length compared unpaired positives (none) against unpaired negatives (all of them) | the build succeeded and the folds were balanced; the most valuable source was simply absent | running `balance()` on a stand-in of the real data shape before the harvest landed |
+| 14 rows from three repositories in Model C's **own locked test** went into training | those repos are in neither A's nor B's data, so no existing key list named them | the gate, after I added the locked test to it — my own manual check had missed them, because it compared against the 17 real-demo servers and not run7gpu's other 54 |
+| The model was going to be trained on empty evidence: the bundle shape handed to `textprep` used `path` for `file` and a function *name* where a line *span* was expected | every one of those is a lookup that returns nothing rather than raising, so rows came out as headers with no evidence — which trains fine and teaches the threat name | adding a different gate, which crashed on a type mismatch and made me read the formatter's actual signature |
+| Model A's tool-catalog exclusion matched nothing: the catalogs key on a publisher domain and an npm package, the registry on a reverse-DNS namespace, so `compare.ac` never met `ac.compare` | an exclusion that matches nothing reports a clean result, identical to an exclusion that works | measuring how many rows it removed instead of trusting it — 33.5%, where I had been assuming the declaration was enough |
+| A network error during a harvest was cached as `null`, which is indistinguishable from "GitHub says this does not exist" | one dropped connection becomes one permanently missing row, with nothing to show it ever existed | thinking about what closing a laptop lid mid-run would do |
+
+Two conclusions I did not hold at the start.
+
+**A clean result from a comparison that cannot match is not a clean result.** Three separate bugs
+had this shape — the catalog keys, the locked-test URL-versus-slug check, and the content hash
+covering the header. In each case the code ran, found nothing, and reported success. The habit that
+caught them was asking "how many did this remove?" rather than "did this pass?", and a comparison
+that removes zero deserves the same suspicion as one that removes everything.
+
+**My own tests agreed with two of the bugs.** The balancing test asserted that all unpaired
+negatives were dropped, because I wrote the test against the behaviour instead of against the
+requirement. A green suite is evidence that the code does what the tests say, which is a weaker
+claim than it feels like. The gates that actually earned their place were the ones that assert a
+*property* — "the input must not change when the analyzer's verdict is attached" — rather than a
+symptom, because a property cannot be satisfied by accident.
+
+The failure I would still watch first is the one at the end of §3's table: **Model C rubber-stamping
+the analyzer**. Everything above is caught by a test or a gate now, and the six real bugs in §3a all
+turned out to be findable once I asked the right question of them. That one is different in kind —
+it produces a good accuracy figure, a passing gate and a useless model, and the only thing that
+exposes it is deliberately measuring the disagreement rate on the analyzer's own false positives.
+Which is why `RESULTS_model_c_v1.md` reports that number next to the headline one rather than
+underneath it.
 
 ---
 
