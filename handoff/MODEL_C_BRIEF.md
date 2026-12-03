@@ -108,6 +108,14 @@ Your overlap check (repo, commit, hash, 5-gram) should run against A's `model-a-
 Use public datasets only. Don't write training examples yourself or with an LLM (PMA is the one exception
 the plan allows: a small hand-written set, reported separately).
 
+## Handbook 2026 (read `handoff/HANDBOOK_ALIGNMENT.md`)
+- AI-assisted, not AI-led: Mustafa makes and can defend every design decision. Claude drafts, Mustafa reviews
+  each diff. Stop at every ⛔ (the four questions you sent were exactly right).
+- Add Model C rows to `fyp/DISCLOSURE_FORM13.md` and your entries to `fyp/AI_USAGE_LOG.md` as you go.
+- Write `fyp/ownership/mustafa.md` yourself (explain / justify an alternative / predict failures / modify).
+- Model C tests go into `eval/TEST_CASES.md` (input, expected, actual, edge cases), including the
+  confirmed-finding + coverage-gap case.
+
 ## Rules
 - Never commit weights, `.venv`, `database/marketplace.db`, `database/mcs_key.json`.
 - Locked test sets are scored once, after training; never for training, model choice or thresholds.
