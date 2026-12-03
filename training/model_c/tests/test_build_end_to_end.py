@@ -207,6 +207,34 @@ class TestSuccessfulBuild(BuildCase):
         again = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
         self.assertEqual(first, {n: i["sha256"] for n, i in again["files"].items()})
 
+    def test_every_row_carries_the_exact_string_the_model_will_see(self):
+        for name in ("fold0.jsonl", "test_locked.jsonl"):
+            for r in self.rows_in(name):
+                self.assertTrue(r["text"].startswith("[THREAT] "), r["text"][:80])
+                for marker in ("[KIND]", "[TOOL]", "[EVIDENCE]"):
+                    self.assertIn(marker, r["text"], name)
+
+    def test_the_evidence_survives_into_the_text(self):
+        # A row whose evidence was lost would be headers only, and would train the model to answer
+        # from the threat name. The builder drops those; nothing that reaches a fold may be one.
+        for r in self.rows_in("fold0.jsonl"):
+            after = r["text"].split("[EVIDENCE]", 1)[1].strip()
+            self.assertTrue(len(after) >= 20, r["text"][:120])
+            self.assertIn(r["evidence"].strip().split("\n")[0][:30], r["text"])
+
+    def test_the_header_names_the_tool_and_its_parameters(self):
+        rows = [r for r in self.rows_in("fold0.jsonl") if r["kind"] == "code"]
+        self.assertTrue(rows)
+        self.assertIn("fetch_report(params:", rows[0]["text"])
+
+    def test_no_analyzer_hint_reaches_the_model_input(self):
+        # The same words the builder's own gate checks, asserted on the file that was written.
+        for name in ("fold0.jsonl", "fold1.jsonl", "fold2.jsonl", "test_locked.jsonl"):
+            for r in self.rows_in(name):
+                head = r["text"].split("[EVIDENCE]")[0].lower()
+                for word in ("[score]", "severity", "model_a", "model_b", "finding_id"):
+                    self.assertNotIn(word, head, f"{name}: {r['text'][:120]}")
+
     def test_no_row_carries_a_score_or_severity_into_the_evidence(self):
         # Anti-bias rule 1 is enforced in textprep, but the dataset must not smuggle it in either:
         # severity is kept as a column for the decision rule and must stay out of the text.

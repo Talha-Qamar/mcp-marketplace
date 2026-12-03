@@ -324,6 +324,100 @@ def balance(rows, rng, stats):
 
 # ------------------------------------------------------------------------- output
 
+def as_bundle(row, score=None):
+    """(bundle, finding) in the shapes `textprep` actually reads.
+
+    Written against the function signatures rather than guessed, because every field name here is
+    one textprep looks up and silently returns nothing for if it is wrong:
+
+      - `location.file`, not `path` -- `code_evidence` reads `loc.get("file")`
+      - `location.function` is a line **span**, not a name -- it slices `lines[start - 1:end]`
+      - `location.tool_id` is how `tool_for_finding` finds the tool, and without a tool
+        `text_evidence` falls back to the server description, which a dataset row does not have
+      - `input_schema`, not `inputSchema` -- `param_names` and `param_descriptions` read the former
+
+    Getting these wrong does not raise. It produces a row whose evidence is empty and whose input is
+    nothing but `[THREAT] ... [TOOL] server [EVIDENCE]`, which trains perfectly well and teaches the
+    model to answer from the threat name.
+    """
+    evidence = row["evidence"]
+    path = row.get("path") or f"{row.get('tool_name') or 'handler'}.src"
+    lines = evidence.count("\n") + 1
+    tool_id = "tool:" + row["id"][:16]
+    tool = {
+        "tool_id": tool_id,
+        "name": row.get("tool_name") or "handler",
+        "file": path,
+        "handler": {"start_line": 1, "end_line": lines},
+        "description": evidence if row["kind"] == "text" else "",
+        # Names only, no descriptions. A text row's evidence already has its parameter descriptions
+        # composed into it by `text_rows`, and `text_evidence` appends the schema's on top -- so
+        # putting them in both places would show the model each one twice.
+        "input_schema": {"properties": {p: {} for p in (row.get("tool_params") or [])}},
+    }
+    bundle = {"tools": [tool],
+              "files": [{"path": path, "language": row.get("language"),
+                         "content": evidence if row["kind"] == "code" else ""}]}
+    location = {"file": path, "tool_id": tool_id}
+    if row["kind"] == "code":
+        # The row's evidence IS the function, so the span is the whole of it. Leaving the span out
+        # would work too, but it would stamp every row with a "used the whole file" note and make a
+        # real fallback indistinguishable from the normal case.
+        location["function"] = {"start_line": 1, "end_line": lines}
+    finding = {"threat": row["threat"], "location": location}
+    if score is not None:
+        finding["score"] = score
+    return bundle, finding
+
+
+def add_model_text(rows, stats):
+    """Give every row the exact string the model will be shown, in a `text` field.
+
+    Three reasons this belongs in the dataset rather than being rebuilt by each consumer:
+
+      - `model_c_service/release.py` reads `text` out of the dataset to build the parity fixture,
+        so the string compared at 1e-3 is the same string that was trained on.
+      - the training script does not have to reproduce the format, so there is one implementation of
+        anti-bias rule 1 and not two.
+      - anti-bias rule 1 becomes checkable by reading the file. `grep severity data/fold0.jsonl`
+        returning nothing is a stronger statement than a test asserting it.
+    """
+    kept = []
+    for row in rows:
+        bundle, finding = as_bundle(row)
+        built = textprep.build_input(finding, bundle)
+        # `notes` is the formatter telling us it could not do its job. A row whose evidence did not
+        # survive is headers only -- it would still train, and it would teach the model to answer
+        # from the threat name alone.
+        if any("no evidence" in n for n in built["notes"]):
+            stats["evidence_lost_in_formatting"] += 1
+            continue
+        if built["notes"]:
+            stats["formatter_notes"] += 1
+        row["text"] = built["text"]
+        row["text_kind"] = built["kind"]
+        kept.append(row)
+    return kept
+
+
+def check_no_leak(rows, stats):
+    """Anti-bias rule 1, asserted on the built text rather than trusted.
+
+    The formatter is the only place that decides this, and it has seven tests of its own. This is
+    the belt: if a future source smuggles a severity word into the evidence itself, the text carries
+    it and no test downstream would look."""
+    banned = ("[SCORE]", "severity", "model_a", "model_b", "ast_taint", "ts_taint", "finding_id")
+    offenders = []
+    for row in rows:
+        head = row["text"].split("[EVIDENCE]")[0].lower()
+        for word in banned:
+            if word.lower() in head:
+                offenders.append((row["id"][:12], word))
+                break
+    stats["leak_check_rows"] = len(rows)
+    return offenders
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -396,6 +490,18 @@ def main():
     rows = check_generators(rows, exclusions, stats)
     rows = deduplicate(rows, stats)
     print(f"{len(rows)} rows after dropping generator text and internal duplicates")
+
+    before_text = len(rows)
+    rows = add_model_text(rows, stats)
+    if len(rows) != before_text:
+        print(f"{before_text - len(rows)} rows dropped: the formatter could not extract their evidence")
+    offenders = check_no_leak(rows, stats)
+    if offenders:
+        print(f"\n{len(offenders)} rows carry an analyzer hint in the model input:", file=sys.stderr)
+        for rid, word in offenders[:15]:
+            print(f"  {rid}  contains {word!r}", file=sys.stderr)
+        sys.exit("\nBuild stopped: anti-bias rule 1 says Model C is never told what the analyzer "
+                 "thought.")
 
     # ---- gate 2: overlap with Model A and Model B
     print("\nbuilding the reference index from " + ", ".join(args.reference))

@@ -74,42 +74,31 @@ def read_jsonl(path):
     return rows
 
 
-def as_finding(row, include_score=False):
-    """A dataset row in the shape `textprep.build_input` expects.
-
-    The row carries no score, severity or analyzer id -- the builder does not write them. The
-    ablation has to invent a score, and it says so in the report rather than quietly reusing a
-    label, which would make the ablation a measure of leakage rather than of the score's value."""
-    finding = {
-        "threat": row["threat"],
-        "location": {"path": row.get("path"), "function": row.get("tool_name")},
-    }
-    if include_score:
-        finding["score"] = row.get("analyzer_score")
-    return finding
-
-
 def build_texts(rows, textprep, include_score=False):
-    """One input string per row, through the service's own formatter."""
+    """One input string per row.
+
+    When the builder has already written `text` -- which it does -- that exact string is used.
+    `model_c_service/release.py` reads the same field to build the parity fixture, so the string
+    compared at 1e-3 is byte-for-byte the one trained on. Rebuilding it here would introduce a
+    second path that can drift. The ablation is the exception: it needs a different input, with the
+    analyzer score in it, so it goes through the formatter."""
+    if not include_score and all(r.get("text") for r in rows):
+        return [r["text"] for r in rows]
+    # The bundle and finding shapes are the builder's `as_bundle`, imported rather than rebuilt.
+    # Every field name in them is one textprep looks up and silently returns nothing for if it is
+    # wrong -- `location.file` not `path`, `function` as a line span not a name, `input_schema` not
+    # `inputSchema`. A second copy here is a second chance to get them wrong, and the symptom is a
+    # row whose evidence is empty, which trains fine and teaches the threat name.
+    from build_c_dataset import as_bundle
     texts = []
     for row in rows:
-        bundle = {
-            "tools": [{"name": row.get("tool_name") or "handler",
-                       "description": row["evidence"] if row["kind"] == "text" else "",
-                       "inputSchema": {"properties": {p: {} for p in (row.get("tool_params") or [])}}}],
-            "files": [{"path": row.get("path") or "handler",
-                       "content": row["evidence"] if row["kind"] == "code" else ""}],
-        }
-        text = textprep.build_input(as_finding(row, include_score), bundle,
-                                    include_score=include_score)
-        # The builder already holds the evidence; build_input is used for the *format* so the
-        # [THREAT]/[KIND]/[TOOL]/[EVIDENCE] layout and the no-score rule are the service's, not a
-        # copy. If the formatter ever stops carrying the evidence through, fail loudly here
-        # rather than train on headers alone.
-        if row["evidence"][:40].strip() and row["evidence"][:40].strip() not in text:
+        bundle, finding = as_bundle(row, score=row.get("analyzer_score") if include_score else None)
+        built = textprep.build_input(finding, bundle, include_score=include_score)
+        text = built["text"]
+        if built["notes"]:
             raise SystemExit(
-                "textprep.build_input did not carry the evidence into the input text.\n"
-                f"  row {row['id'][:12]} kind={row['kind']}\n  got: {text[:200]}")
+                "textprep.build_input could not format a row cleanly: "
+                f"{built['notes']}\n  row {row['id'][:12]} kind={row['kind']}")
         texts.append(text)
     return texts
 
@@ -587,11 +576,15 @@ def main():
             y = [r["label"] for r in locked]
             report["locked_test"] = report_block(locked, y, probs, t_c, t_r)
             report["baselines_locked_test"] = baselines(locked, y, probs, t_c, t_r)
-            (out / "test_predictions.json").write_text(json.dumps(
-                [{"id": r["id"], "threat": r["threat"], "kind": r["kind"], "label": r["label"],
-                  "logit": z, "p": p, "decision": d}
-                 for r, z, p, d in zip(locked, logits, probs, decisions(probs, t_c, t_r))],
-                indent=1), encoding="utf-8")
+            # Keyed by split name, because model_c_service/release.py iterates the splits and
+            # looks for a matching <split>.jsonl in the dataset to pull each id's text from. A
+            # flat list here makes release.py build an empty fixture and stop.
+            (out / "test_predictions.json").write_text(json.dumps({
+                "test_locked": [
+                    {"id": r["id"], "threat": r["threat"], "kind": r["kind"],
+                     "label": r["label"], "logit": z, "p": p, "decision": d}
+                    for r, z, p, d in zip(locked, logits, probs, decisions(probs, t_c, t_r))],
+            }, indent=1), encoding="utf-8")
 
             gate = report["locked_test"].get("confirm_precision")
             report["gate_confirm_precision_0_85"] = (
@@ -599,23 +592,20 @@ def main():
             log(f"gate (locked-test confirm precision >= 0.85): "
                 f"{report['gate_confirm_precision_0_85']} ({gate})")
 
-            # ---- parity fixture: the exact inputs and the scores this machine produced
-            parity = out / "parity"
-            parity.mkdir(exist_ok=True)
-            texts = build_texts(locked, textprep)
-            keep = list(range(0, len(locked), max(1, len(locked) // 200)))[:200]
-            (parity / "parity_cases.json").write_text(json.dumps({
+            # The parity fixture itself is built on the laptop by model_c_service/release.py, which
+            # samples test_predictions.json by hash and pulls each id's text out of the dataset.
+            # Writing a second fixture here would be a second format to keep in step, so this only
+            # records what release.py needs to know about the run that produced the scores.
+            (out / "run_env.json").write_text(json.dumps({
                 "version": cfg["version"], "temperature": cfg["temperature"],
                 "t_c": t_c, "t_r": t_r,
                 "transformers": __import__("transformers").__version__,
-                "note": ("Scores produced on Kaggle. model_c_service/parity_check.py recomputes "
-                         "these on CPU and fails above 1e-3, and also fails on a drift inside "
-                         "1e-3 that moves a decision across t_c or t_r."),
-                "cases": [{"id": locked[i]["id"], "text": texts[i], "logit": logits[i],
-                           "p": probs[i], "decision": decisions(probs, t_c, t_r)[i]}
-                          for i in keep],
+                "torch": torch.__version__, "device": device,
+                "note": ("model_c_service/release.py builds parity/<version>.jsonl from "
+                         "test_predictions.json and the dataset, then parity_check.py recomputes "
+                         "it on CPU: it fails above 1e-3, and also on a drift inside 1e-3 that "
+                         "moves a decision across t_c or t_r."),
             }, indent=1), encoding="utf-8")
-            log(f"wrote {len(keep)} parity cases")
 
     # ---- the ablation the plan asks for: the same thing, told the analyzer's score
     if args.stage in ("all", "ablation"):

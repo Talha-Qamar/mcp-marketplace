@@ -244,6 +244,46 @@ class TestBaselines(unittest.TestCase):
         self.assertAlmostEqual(got["model_c_disagreement_on_analyzer_false_positives"], 0.0)
 
 
+class TestReleaseHandover(unittest.TestCase):
+    """The three interfaces between this script and `model_c_service/release.py`.
+
+    All three were wrong when first written, and none of them would have failed loudly: release.py
+    would have built an empty parity fixture, or stopped on a missing `text` field, hours after
+    training finished on a GPU budget.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.release = (HERE.parents[1] / "model_c_service" / "release.py").read_text(
+            encoding="utf-8")
+        cls.parity = (HERE.parents[1] / "model_c_service" / "parity_check.py").read_text(
+            encoding="utf-8")
+        cls.train = (HERE / "kaggle" / "train_c.py").read_text(encoding="utf-8")
+
+    def test_release_expects_predictions_keyed_by_split(self):
+        # `for split, items in sorted(preds.items())` -- a flat list would iterate nothing useful.
+        self.assertIn("preds.items()", self.release)
+        self.assertIn('"test_locked": [', self.train)
+
+    def test_release_reads_a_text_field_from_the_dataset(self):
+        self.assertIn('row["text"]', self.release)
+        builder = (HERE / "build_c_dataset.py").read_text(encoding="utf-8")
+        self.assertIn('row["text"] = built["text"]', builder)
+        self.assertIn("def add_model_text", builder)
+
+    def test_release_reads_p_from_each_prediction(self):
+        self.assertIn('float(x["p"])', self.release)
+        self.assertIn('"p": p', self.train)
+
+    def test_parity_check_reads_jsonl_and_the_training_script_writes_no_rival_fixture(self):
+        self.assertIn(".jsonl", self.parity)
+        # One fixture format, built in one place.
+        self.assertNotIn("parity_cases.json", self.train)
+
+    def test_the_tolerance_is_the_one_the_plan_fixes(self):
+        self.assertIn("TOL = 1e-3", self.parity)
+
+
 class TestServingContract(unittest.TestCase):
     """The script must agree with model_c_service, not merely resemble it."""
 
