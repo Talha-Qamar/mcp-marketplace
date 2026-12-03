@@ -44,7 +44,7 @@ from transformers import (AutoTokenizer, AutoModelForSequenceClassification, Tra
 from peft import LoraConfig, get_peft_model, TaskType
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-STAGE = "sweep"            # "sweep" | "final"  -- run the sweep first, then set FINAL_CONFIG and "final"
+STAGE = "final"            # "sweep" | "final"  -- run the sweep first, then set FINAL_CONFIG and "final"
 VAL_FOLD = 0
 SEED = 42
 MIN_POS = 30
@@ -99,7 +99,7 @@ CONFIGS = [
     # + half the synthetic cmdi twins (cmdi is ~8x deser with all of them)
     dict(name="unix_r32_pair_strat_syn05", **_U, synth=0.5, ord_ratio=1.0, pair_w=0.5, strat=True),
 ]
-FINAL_CONFIG = "unix_r32_pair"   # set from the sweep before STAGE = "final"
+FINAL_CONFIG = "unix_r32_pair"   # sweep 1+2 winner (0.7547 macro PR-AUC; strat 0.7226, strat_syn05 0.7106)
 
 # ---------------------------------------------------------------------------- data
 hits = glob.glob("/kaggle/input/**/train_pool.jsonl", recursive=True) + glob.glob("**/train_pool.jsonl", recursive=True)

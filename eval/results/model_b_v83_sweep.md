@@ -35,4 +35,33 @@ Checked on `model-b-v83-data`:
 - v8 sweep (2026-10-11, older data): GraphCodeBERT LoRA r16/r32/r64, all-linear targets, full fine-tune,
   2× ordinary, no synthetic, UniXcoder LoRA r32. **UniXcoder r32 won** (0.586 vs 0.565 next).
 - v8.3 sweep 1: see the table above. **Pairwise loss won.**
-- v8.3 sweep 2 (running): `unix_r32_pair` (control rerun), `unix_r32_pair_strat`, `unix_r32_pair_strat_syn05`.
+- v8.3 sweep 2: see below. **`unix_r32_pair` stays the winner** and is the final config.
+
+## Sweep 2 (2026-12-03, kernel `model-b-v83` version 2, T4 x2, 2.8 h; same fold-0 validation rows)
+
+| Config | Ordinary negatives | Synthetic cmdi twins | Macro PR-AUC | Recall | Precision | Ordinary flagged | Pair accuracy | Best epoch |
+|---|---|---|---|---|---|---|---|---|
+| **`unix_r32_pair`** (control rerun) | random | all | **0.7547** | 0.662 | 0.707 | 1.40% | 0.908 | 3 |
+| `unix_r32_pair_strat` | language × length matched | all | 0.7226 | 0.670 | 0.700 | 1.60% | 0.882 | 6 (last) |
+| `unix_r32_pair_strat_syn05` | language × length matched | half | 0.7106 | 0.569 | 0.707 | 1.93% | 0.898 | 4 |
+
+Per language (validation, at each run's tuned threshold), recall / ordinary flagged:
+
+| Config | JavaScript (82 vuln, 98 ordinary) | Python (205, 611) | TypeScript (107, 791) |
+|---|---|---|---|
+| `unix_r32_pair` | 0.66 / 4.1% | 0.72 / 1.6% | 0.56 / 0.9% |
+| `unix_r32_pair_strat` | 0.71 / 3.1% | 0.72 / 1.8% | 0.54 / 1.3% |
+| `unix_r32_pair_strat_syn05` | 0.65 / 2.2% | 0.55 / 2.7% | 0.54 / 1.3% |
+
+- The control rerun gives 0.7547 vs 0.7545 in sweep 1, so a rerun with the same seed reproduces the score.
+- Matched sampling costs 0.032 macro PR-AUC. That is outside the 0.01 tie band, so it does not win. It slightly
+  helps JavaScript (recall +0.05, false alarms 4.1% → 3.1%). Its validation score was still rising at the last
+  epoch, so a longer run might close part of the gap. That was not tested.
+- Halving the synthetic twins costs 0.044 and hurts path traversal (recall 0.41) and deserialization (0.39).
+- Known weak spot for the model card: TypeScript recall (0.56) is the lowest of the three languages, and
+  JavaScript has the highest ordinary false-alarm rate (4.1%, on only 98 functions).
+
+## Final run
+`STAGE = "final"`, `FINAL_CONFIG = "unix_r32_pair"`: 3-fold CV, out-of-fold thresholds, then one fit on the whole
+pool and a single evaluation on the locked tests. **Not started yet:** on 2026-12-03 Kaggle refused the push
+because the account's 30 h weekly GPU quota is used up. The final run needs about 4 h of GPU time.

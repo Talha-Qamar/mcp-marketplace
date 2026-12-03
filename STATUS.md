@@ -30,5 +30,6 @@ Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
 ## Final-1 retrains (in progress)
 | model | data | Kaggle kernel | state |
 |---|---|---|---|
-| A v1.2 | `model-a-v12-data` (public sources only, no LLM-generated training rows; see `training/DATASET_SOURCES_final1.md`) | `muhammadtalhaqamar/model-a-v12` | training (pushed 2026-12-02) |
-| B v8.3 | `model-b-v83-data` (eval repos removed, 123 MCP hard negatives, 1,157 twin pairs) | `muhammadtalhaqamar/model-b-v83` | sweep running (pushed 2026-12-02) |
+| A v1.2 | `model-a-v12-data` (public sources only, no LLM-generated training rows; see `training/DATASET_SOURCES_final1.md`) | `muhammadtalhaqamar/model-a-v12` | done; not chosen (PMA dropped, no poison FAIL threshold; `eval/results/model_a_v12_compare.md`) |
+| B v8.3 | `model-b-v83-data` (eval repos removed, 123 MCP hard negatives, 1,157 twin pairs) | `muhammadtalhaqamar/model-b-v83` | sweeps 1+2 done, winner `unix_r32_pair` (`eval/results/model_b_v83_sweep.md`); final run waiting for Kaggle GPU quota |
+| A v1.3 | `model-a-v13-data` (v1.2 + research-backed PMA with paired neutral twins; see `training/DATASET_SOURCES_final1.md`) | `muhammadtalhaqamar/model-a-v13` | done 2026-12-03; candidate to lock, pending hand-written set (`eval/results/model_a_v13_compare.md`) |
