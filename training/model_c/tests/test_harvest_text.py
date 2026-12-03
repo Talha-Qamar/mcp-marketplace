@@ -158,6 +158,57 @@ class TestCatalogHit(unittest.TestCase):
         self.assertIsNone(ht.catalog_hit({"name": None, "packages": None}, {}, set()))
 
 
+class TestCandidateOrder(unittest.TestCase):
+    """Which repositories get read, out of thousands that qualify.
+
+    Alphabetical order looked neutral and is not: it takes a prefix of the alphabet and so clusters
+    by owner. On the real pool the first ten alphabetically include three repositories from one
+    author -- small servers from one template. That is the provenance a repository-grouped split is
+    supposed to keep out of two folds at once, concentrated at the front of the sample instead of
+    spread through it.
+    """
+
+    def pool(self, owners=4, each=10):
+        return [{"name": f"x{o}-{r}", "repo": f"own{o}/r{r}", "status": "active",
+                 "packages": ["pkg"], "published_at": "2026-01-01"}
+                for o in range(owners) for r in range(each)]
+
+    def owners_in(self, rows):
+        return {r["repo"].split("/")[0] for r in rows}
+
+    def test_alphabetical_order_concentrates_on_one_owner(self):
+        got, _ = ht.candidate_repos(self.pool(), {}, set(), 8, order_by="alpha")
+        self.assertEqual(len(got), 8)
+        self.assertEqual(len(self.owners_in(got)), 1)
+
+    def test_hash_order_spreads_across_owners(self):
+        got, _ = ht.candidate_repos(self.pool(), {}, set(), 8, order_by="hash")
+        self.assertEqual(len(got), 8)
+        self.assertEqual(len(self.owners_in(got)), 4)
+
+    def test_hash_is_the_default(self):
+        a, _ = ht.candidate_repos(self.pool(), {}, set(), 8)
+        b, _ = ht.candidate_repos(self.pool(), {}, set(), 8, order_by="hash")
+        self.assertEqual([r["repo"] for r in a], [r["repo"] for r in b])
+
+    def test_the_sample_is_identical_on_every_run(self):
+        a, _ = ht.candidate_repos(self.pool(), {}, set(), 8)
+        b, _ = ht.candidate_repos(list(reversed(self.pool())), {}, set(), 8)
+        self.assertEqual([r["repo"] for r in a], [r["repo"] for r in b])
+
+    def test_active_and_package_backed_still_come_first(self):
+        rows = self.pool(owners=2, each=2)
+        rows += [{"name": "stale", "repo": "zz/stale", "status": "deleted", "packages": [],
+                  "published_at": "2020-01-01"}]
+        got, _ = ht.candidate_repos(rows, {}, set(), 5)
+        self.assertNotIn("zz/stale", [r["repo"] for r in got[:4]])
+
+    def test_one_row_per_repository(self):
+        rows = self.pool(owners=2, each=2) * 3
+        got, _ = ht.candidate_repos(rows, {}, set(), 0)
+        self.assertEqual(len(got), 4)
+
+
 class TestTransplantInputs(unittest.TestCase):
     """The payload harvest's own filters. A payload too short to recognise is noise in training."""
 

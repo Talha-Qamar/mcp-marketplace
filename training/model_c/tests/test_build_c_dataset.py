@@ -280,6 +280,47 @@ class TestHardNegativesSurvive(unittest.TestCase):
         self.assertEqual(a, b)
 
 
+class TestGrouping(unittest.TestCase):
+    """Splits group by repository **owner**, not repository.
+
+    The plan says "grouped by repository" and the intent is that no provenance is shared across
+    folds. One author publishing several small servers from a template shares provenance while
+    having distinct repository names -- on the real candidate pool `06ketan` supplies three of the
+    first ten. Repository-grouping would scatter those across folds and the model could recognise
+    the author's template rather than judge the finding.
+    """
+
+    def test_two_repositories_from_one_owner_are_one_group(self):
+        self.assertEqual(bcd.group_for("06ketan/medium-ops"),
+                         bcd.group_for("06ketan/slideshot"))
+
+    def test_different_owners_are_different_groups(self):
+        self.assertNotEqual(bcd.group_for("acme/widget"), bcd.group_for("other/widget"))
+
+    def test_case_does_not_split_an_owner(self):
+        self.assertEqual(bcd.group_for("ACME/Widget"), bcd.group_for("acme/thing"))
+
+    def test_a_row_with_no_repository_falls_back(self):
+        self.assertEqual(bcd.group_for(None, fallback="registry:s1"), "registry:s1")
+        self.assertEqual(bcd.group_for("", fallback="registry:s1"), "registry:s1")
+        self.assertEqual(bcd.group_for("nostructure", fallback="registry:s1"), "registry:s1")
+
+    def test_a_missing_fallback_is_not_a_crash(self):
+        self.assertEqual(bcd.group_for(None), "unknown")
+
+    def test_an_owner_cannot_span_two_folds(self):
+        rows = []
+        for owner in range(12):
+            for repo in range(3):
+                rows.append(row(bcd.group_for(f"own{owner}/r{repo}"), "ssrf", repo % 2))
+        assigned, _ = bcd.assign_folds(rows, random.Random(30))
+        where = defaultdict(set)
+        for r in assigned:
+            where[r["group"]].add(r["fold"])
+        for group, folds in where.items():
+            self.assertEqual(len(folds), 1, f"{group} spans {folds}")
+
+
 class TestDeduplicate(unittest.TestCase):
     def test_reformatted_duplicate_is_dropped(self):
         stats = Counter()
@@ -338,7 +379,7 @@ class TestTextPairs(unittest.TestCase):
     def test_a_clean_and_a_poisoned_row_share_one_group(self):
         made = bcd.text_rows(self.DESCRIPTIONS, self.PAYLOADS, Counter(), random.Random(6))
         self.assertEqual(len(made), 2)
-        self.assertEqual({r["group"] for r in made}, {"repo:owner/s1"})
+        self.assertEqual({r["group"] for r in made}, {"owner:owner"})
         self.assertEqual(sorted(r["label"] for r in made), [0, 1])
 
     def test_the_carrier_text_is_identical_apart_from_the_payload(self):

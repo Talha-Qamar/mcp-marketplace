@@ -29,6 +29,7 @@ Nothing from a registry server is ever executed or connected to. Descriptions ar
 published source, which is why `tools` needs the GitHub API and not a running server.
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -507,7 +508,7 @@ def _file_rank(path):
     return (named, lower.count("/"), len(lower), lower)
 
 
-def candidate_repos(rows, catalog, repo_exclusions, limit):
+def candidate_repos(rows, catalog, repo_exclusions, limit, order_by="hash"):
     """One entry per repository, most promising first, with every barred server dropped.
 
     Deduplicated by repository because the registry lists a row per published version -- 122,500
@@ -528,8 +529,21 @@ def candidate_repos(rows, catalog, repo_exclusions, limit):
         score = (r.get("status") == "active", bool(r.get("packages")), r.get("published_at") or "")
         if kept is None or score > kept[0]:
             best[repo] = (score, r)
-    order = sorted(best.items(), key=lambda kv: (not kv[1][0][0], not kv[1][0][1], kv[0]))
-    return [r for _, (_, r) in order[:limit or None]], dropped
+    # Active first, then package-backed. The third key decides which of the thousands that remain
+    # get read, and alphabetical is the wrong answer: it takes a prefix of the alphabet and
+    # clusters by owner. Measured on the real pool, the first ten alphabetically include three
+    # repositories from one author -- small servers from one template, which is the provenance that
+    # should be spread across the sample, not concentrated at the front of it. Hashing the slug
+    # gives a sample that is spread over the whole pool and still identical on every run.
+    def rank(kv):
+        repo, (score, _row) = kv
+        if order_by == "alpha":
+            return (not score[0], not score[1], repo)
+        return (not score[0], not score[1],
+                hashlib.sha256(("mcp-c:" + repo).encode()).hexdigest())
+
+    chosen = sorted(best.items(), key=rank)
+    return [r for _, (_, r) in chosen[:limit or None]], dropped
 
 
 def stage_tools(args, excl):
@@ -561,7 +575,8 @@ def stage_tools(args, excl):
             except json.JSONDecodeError:
                 continue
     catalog = load_catalog_exclusions(catalog_path)
-    repos, dropped = candidate_repos(rows, catalog, excl["repos"], args.limit)
+    repos, dropped = candidate_repos(rows, catalog, excl["repos"], args.limit,
+                                     order_by=args.order)
     print(f"{len(rows)} registry rows -> {len(repos)} repositories to read")
     for k, v in dropped.most_common():
         print(f"  dropped {v:7}  {k}")
@@ -674,6 +689,10 @@ def main():
     ap.add_argument("--exclusions", default=str(HERE / "exclusions.json"))
     ap.add_argument("--max-servers", type=int, default=0,
                     help="stop the registry walk after this many servers (0 = all)")
+    ap.add_argument("--order", choices=["hash", "alpha"], default="hash",
+                    help="how the repositories to read are chosen from the pool. hash spreads the "
+                         "sample over the whole pool; alpha takes a prefix of the alphabet and "
+                         "clusters by owner (kept only to reproduce an earlier run)")
     ap.add_argument("--limit", type=int, default=400,
                     help="repositories to read in the tools stage (0 = all). About 10 API calls "
                          "each, against an authenticated budget of 5,000 an hour")

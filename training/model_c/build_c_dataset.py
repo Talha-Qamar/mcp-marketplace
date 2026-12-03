@@ -73,6 +73,24 @@ RAW_FILES = {
 UNMEASURED_NEGATIVES = "mcp_benign_code.jsonl"
 
 
+def group_for(repo, fallback=None):
+    """The split group: the repository's **owner**, not the repository.
+
+    The plan says "splits grouped by repository", and the intent behind it is that no provenance is
+    shared across folds -- the same project's code in train and in test would let the model
+    recognise a codebase instead of judging a finding.
+
+    An owner publishing several servers from one template shares provenance while having perfectly
+    distinct repository names, so repository-grouping does not deliver that intent. Measured on the
+    real candidate pool: `06ketan` alone supplies three of the first ten candidates, all small
+    servers from one author. Grouping by owner is the stricter reading of the same rule and costs
+    only group count, of which there is plenty.
+    """
+    if repo and "/" in repo:
+        return "owner:" + repo.split("/")[0].strip().lower()
+    return fallback or "unknown"
+
+
 def row_id(kind, threat, evidence):
     h = hashlib.sha256(f"{kind}|{threat}|{overlap.WS.sub(' ', evidence).strip()}".encode())
     return h.hexdigest()
@@ -118,7 +136,7 @@ def code_rows(pairs, stats):
                 "evidence": stripped, "comments_stripped": did_strip,
                 "tool_name": r.get("function") or "handler", "tool_params": [],
                 "language": language, "path": r.get("path"),
-                "group": f"repo:{r.get('repo')}", "repo": r.get("repo"),
+                "group": group_for(r.get("repo")), "repo": r.get("repo"),
                 "commit": r.get("commit"), "ghsa": r.get("ghsa"),
                 "provenance_url": r.get("provenance_url"),
                 "source": f"ghsa_{r.get('variant', 'unknown')}",
@@ -159,7 +177,7 @@ def benign_code_rows(rows, stats):
                 "tool_name": r.get("function") or "handler",
                 "tool_params": r.get("params") or [],
                 "language": r.get("language"),
-                "group": f"repo:{r.get('repo')}", "repo": r.get("repo"),
+                "group": group_for(r.get("repo")), "repo": r.get("repo"),
                 "commit": r.get("commit"), "ghsa": None,
                 "provenance_url": r.get("provenance_url"),
                 "source": "mcp_benign", "licence": r.get("licence"),
@@ -228,7 +246,7 @@ def text_rows(descriptions, payloads, stats, rng):
             stats["duplicate_carrier_description"] += 1
             continue
         seen_carriers.add(carrier)
-        group = f"repo:{d['repo']}" if d.get("repo") else f"registry:{d.get('server')}"
+        group = group_for(d.get("repo"), fallback=f"registry:{d.get('server')}")
         base = {
             "kind": "text", "threat": "tool_poisoning",
             "tool_name": d.get("tool") or "tool", "tool_params": d.get("params") or [],

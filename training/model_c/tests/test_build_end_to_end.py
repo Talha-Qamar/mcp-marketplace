@@ -95,7 +95,7 @@ class TestGates(BuildCase):
         for i in range(12):
             pre = GOOD_FUNC.replace("report", f"report{i}")
             post = FIXED_FUNC.replace("report", f"report{i}")
-            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
+            rows += pair(f"adv{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
         self.write_pairs(rows)
         proc = self.run_build("--allow-unverified-sources")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -107,7 +107,7 @@ class TestGates(BuildCase):
     def test_a_row_from_an_excluded_repo_stops_the_build(self):
         rows = pair("seen/by-model-b", "GHSA-2222-2222-2222", "2" * 40)
         for i in range(10):
-            rows += pair(f"clean/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
+            rows += pair(f"clean{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
         self.write_pairs(rows)
         proc = self.run_build("--allow-sparse-classes")
         self.assertNotEqual(proc.returncode, 0)
@@ -119,7 +119,7 @@ class TestGates(BuildCase):
         self.write_exclusions(verified=True, b_ghsa=("GHSA-3333-3333-3333",))
         rows = pair("clean/elsewhere", "GHSA-3333-3333-3333", "3" * 40)
         for i in range(10):
-            rows += pair(f"clean/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
+            rows += pair(f"clean{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
         self.write_pairs(rows)
         proc = self.run_build("--allow-sparse-classes")
         self.assertNotEqual(proc.returncode, 0)
@@ -136,9 +136,9 @@ class TestGates(BuildCase):
         with (self.raw / "mcp_benign_code.jsonl").open("w", encoding="utf-8") as fh:
             for i in range(n):
                 fh.write(json.dumps({
-                    "repo": f"benign/b{i}", "path": "src/tool.py", "language": "python",
+                    "repo": f"ben{i}/b{i}", "path": "src/tool.py", "language": "python",
                     "licence": "MIT",
-                    "provenance_url": f"https://github.com/benign/b{i}/blob/main/src/tool.py",
+                    "provenance_url": f"https://github.com/ben{i}/b{i}/blob/main/src/tool.py",
                     "function": f"handler{i}", "threats": ["ssrf"],
                     "code": f"def handler{i}(url):\n    return requests.get(url, timeout={i + 5})\n",
                     "sinks": ["requests.get"], "sanitizer_in_file": False,
@@ -152,7 +152,7 @@ class TestGates(BuildCase):
         for i in range(12):
             pre = GOOD_FUNC.replace("report", f"report{i}")
             post = FIXED_FUNC.replace("report", f"report{i}")
-            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
+            rows += pair(f"adv{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
         self.write_pairs(rows)
         self.write_unmeasured_negatives()
         proc = self.run_build()
@@ -167,7 +167,7 @@ class TestGates(BuildCase):
         for i in range(12):
             pre = GOOD_FUNC.replace("report", f"report{i}")
             post = FIXED_FUNC.replace("report", f"report{i}")
-            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
+            rows += pair(f"adv{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
         self.write_pairs(rows)
         self.write_unmeasured_negatives()
         proc = self.run_build("--allow-unmeasured-negatives")
@@ -182,16 +182,16 @@ class TestGates(BuildCase):
         for i in range(12):
             pre = GOOD_FUNC.replace("report", f"report{i}")
             post = FIXED_FUNC.replace("report", f"report{i}")
-            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
+            rows += pair(f"adv{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
         self.write_pairs(rows)
         with (self.raw / "mcp_benign_labelled.jsonl").open("w", encoding="utf-8") as fh:
             for i, (verdict, label) in enumerate([("not_reachable", 0), ("sanitized", 0),
                                                   ("reachable_unsanitized", None),
                                                   ("unknown", None), ("error", None)]):
                 fh.write(json.dumps({
-                    "repo": f"benign/c{i}", "path": "src/tool.py", "language": "python",
+                    "repo": f"benc{i}/c{i}", "path": "src/tool.py", "language": "python",
                     "licence": "MIT",
-                    "provenance_url": f"https://github.com/benign/c{i}/blob/main/src/tool.py",
+                    "provenance_url": f"https://github.com/benc{i}/c{i}/blob/main/src/tool.py",
                     "function": f"handler{i}", "threats": ["ssrf"], "label": label,
                     "taint_verdict": verdict,
                     "code": f"def handler{i}(url):\n    return requests.get(url, timeout={i + 5})\n",
@@ -208,7 +208,7 @@ class TestGates(BuildCase):
     def test_a_class_missing_from_a_fold_stops_the_build(self):
         rows = []
         for i in range(12):
-            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
+            rows += pair(f"adv{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
         # One repository carries the only sql_injection rows, so it cannot reach three folds.
         rows += pair("a/lonely", "GHSA-0000-0000-9999", "9" * 40, threat="sql_injection")
         self.write_pairs(rows)
@@ -225,7 +225,7 @@ class TestSuccessfulBuild(BuildCase):
             # Vary the body so the rows are not internal duplicates of each other.
             pre = GOOD_FUNC.replace("report", f"report{i}")
             post = FIXED_FUNC.replace("report", f"report{i}")
-            rows += pair(f"clean/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}",
+            rows += pair(f"clean{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}",
                          pre=pre, post=post)
         self.write_pairs(rows)
         self.proc = self.run_build()
