@@ -274,6 +274,33 @@ Training folds are balanced to 1:1 **per threat class** by dropping from the maj
 locked test keeps whatever ratio the sources gave it: a precision figure measured on a balanced test
 says nothing about the queue a reviewer actually faces.
 
+### Four choices in the balancing and pairing, and why
+
+**A pair is never broken.** A vulnerable function and its own fix, or a clean description and its
+poisoned twin, come as a pair, and a pair is already 1:1 — so every complete pair is kept and only
+the unpaired surplus is trimmed. Dropping rows independently would split pairs, and the plan
+requires a pairwise bias check: Model C must score the fix *lower* than the vulnerable version,
+reported as pairwise accuracy. Half a pair cannot be scored that way, and the loss would have shown
+up later as a shrunken bias check rather than as a balancing decision anyone made on purpose. Both
+halves land in the same fold because they share a repository and folds are assigned by repository;
+a test asserts that rather than relying on it.
+
+**A pair whose other half was already dropped is demoted, not kept for free.** Length limits, the
+internal dedup and the overlap check all remove rows. What is left is a single, and it is counted as
+one (`half_pairs_demoted_to_singles`) instead of quietly enjoying the pair exemption.
+
+**Payloads are assigned round-robin, not sampled.** Sampling with replacement would leave some of
+the 509 payloads used ten times and others never. That wastes the variety the harvest went and got,
+and it makes a per-family slice of the results depend on the draw rather than on the data. The pool
+is sorted and then shuffled under the fixed seed, so the assignment is reproducible and does not
+depend on the order the harvest happened to emit rows in. The three transplant positions cycle
+independently, so no payload family is tied to one position.
+
+**One carrier description yields one pair.** Forks and templates repeat a description verbatim.
+Keeping each copy gave one carrier two poisoned twins against one clean row; the dedup then
+collapsed the clean side, broke both pairs, and the balance step discarded the halves. Collapsing
+the carrier up front is both cheaper and what was actually meant.
+
 ---
 
 ## 6. Two things worth stating plainly
