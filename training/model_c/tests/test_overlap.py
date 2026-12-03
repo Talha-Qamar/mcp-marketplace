@@ -300,3 +300,46 @@ class TestLockedTestIsExcluded(unittest.TestCase):
                          .read_text(encoding="utf-8"))
         self.assertGreaterEqual(len(idx.get("c_locked_test_repos", [])), 17)
         self.assertIn("burtthecoder/mcp-maigret", idx["c_locked_test_repos"])
+
+
+class TestEvidenceWinsOverTheModelInput(unittest.TestCase):
+    """Model C's rows carry both `evidence` and `text`, and the order matters.
+
+    `evidence` is the handler or description; `text` is the full model input, with the
+    `[THREAT] ... [KIND] ... [TOOL] ... [EVIDENCE]` header in front. Preferring `text` meant the
+    content hash covered the header too, so a candidate could never hash equal to the same code
+    sitting in Model A's or Model B's data. Keys 3 and 4 stopped matching for every code row the
+    moment the `text` field was added -- and reported clean while doing it.
+    """
+
+    LEAKED = ("def already_seen(target_url, token):\n"
+              "    headers = {'Authorization': 'Bearer ' + token}\n"
+              "    return requests.get(target_url, headers=headers, timeout=30)\n")
+
+    def index_with_leaked(self):
+        idx = overlap.ReferenceIndex()
+        idx.add("ref#1", {"repo": "someone/never-listed", "code": self.LEAKED}, "model-b/train")
+        return idx
+
+    def test_row_text_prefers_evidence(self):
+        row = {"evidence": self.LEAKED, "text": "[THREAT] ssrf [KIND] code [TOOL] f [EVIDENCE] "
+                                                + self.LEAKED}
+        self.assertEqual(overlap.row_text(row), self.LEAKED)
+
+    def test_the_content_hash_matches_the_same_code_in_the_reference(self):
+        row = {"id": "c1", "repo": "brand/new", "evidence": self.LEAKED,
+               "text": "[THREAT] ssrf [KIND] code [TOOL] f(params: u) [EVIDENCE] " + self.LEAKED}
+        got = overlap.check([row], self.index_with_leaked(), {})
+        self.assertEqual(len(got), 1, got)
+        self.assertEqual(got[0][1], "content_hash")
+
+    def test_the_header_alone_would_have_hidden_it(self):
+        # Same row without `evidence`: only the prefixed input is available, and it no longer
+        # hashes equal. This is the behaviour the ordering fix removes.
+        row = {"id": "c2", "repo": "brand/new",
+               "text": "[THREAT] ssrf [KIND] code [TOOL] f(params: u) [EVIDENCE] " + self.LEAKED}
+        self.assertEqual(overlap.check([row], self.index_with_leaked(), {}), [])
+
+    def test_a_model_a_row_still_resolves_to_its_own_text_field(self):
+        row = {"group": "repo:acme/widget", "text": "Read a file from disk."}
+        self.assertEqual(overlap.row_text(row), "Read a file from disk.")

@@ -558,6 +558,50 @@ def add_model_text(rows, stats):
     return kept
 
 
+def drop_excluded(rows, exclusions, stats):
+    """Remove rows the key lists already name. Returns (kept, {reason: count}).
+
+    Found by the gate, not by review: the first full build put 14 rows from three repositories --
+    `zereight/gitlab-mcp`, `yuna0x0/hackmd-mcp`, `labs64/netlicensing-mcp` -- into training while
+    those same repositories are in Model C's locked test. They are in neither Model A's nor Model
+    B's data, so only the locked-test key list names them, and my own manual check had missed them
+    because it compared against the 17 real-demo servers and not run7gpu's other 54.
+
+    Grouping is by owner, so exclusion is by owner too: a different repository from an author whose
+    other work is in the locked test is still that author's code, and the whole reason for
+    owner-grouping is that one person's servers tend to share a template.
+    """
+    barred_repos, barred_owners = set(), set()
+    for key in ("a_repos", "b_repos", "c_locked_test_repos"):
+        for value in exclusions.get(key, []):
+            r = overlap.normalise_repo(value)
+            if r:
+                barred_repos.add(r)
+                barred_owners.add(r.split("/")[0])
+    barred_ghsa = {g.upper() for g in exclusions.get("b_ghsa", [])}
+    barred_commits = {c.lower() for c in exclusions.get("c_locked_test_commits", [])
+                      if isinstance(c, str)}
+
+    kept, removed = [], Counter()
+    for row in rows:
+        repo = overlap.normalise_repo(row.get("repo") or "")
+        commit = (row.get("commit") or "").lower()
+        ghsa = (row.get("ghsa") or "").upper()
+        if repo and repo in barred_repos:
+            removed[f"repo named in a key list: {repo}"] += 1
+        elif repo and repo.split("/")[0] in barred_owners:
+            removed[f"owner named in a key list: {repo.split('/')[0]}"] += 1
+        elif ghsa and ghsa in barred_ghsa:
+            removed["advisory already used by Model B"] += 1
+        elif commit and commit in barred_commits:
+            removed["commit in Model C's locked test"] += 1
+        else:
+            kept.append(row)
+            continue
+    stats["dropped_by_key_list"] = sum(removed.values())
+    return kept, removed
+
+
 def check_no_leak(rows, stats):
     """Anti-bias rule 1, exercised rather than grepped for.
 
@@ -690,6 +734,22 @@ def main():
         sys.exit("\nBuild stopped: anti-bias rule 1 says Model C is never told what the analyzer "
                  "thought.")
 
+    # ---- drop what the key lists already name, then verify nothing is left
+    #
+    # The brief says the build fails if any overlap *remains*, and remains is the operative word.
+    # A row from an excluded repository is a mistake to remove, not a reason to abandon the
+    # dataset -- the harvest reads thousands of repositories and the exclusion lists exist to be
+    # applied. What must never be tolerated is an overlap the check can still see afterwards,
+    # because that means the removal did not work and the independence claim is unsupported.
+    #
+    # This is not a softening of gate 2. Every row removed here is counted by reason and recorded
+    # in MANIFEST.json, and gate 2 below then runs on the survivors with no override at all.
+    rows, removed = drop_excluded(rows, exclusions, stats)
+    if removed:
+        print(f"\n{sum(removed.values())} rows dropped because a key list already names them:")
+        for reason, n in sorted(removed.items(), key=lambda kv: -kv[1]):
+            print(f"  {n:6}  {reason}")
+
     # ---- gate 2: overlap with Model A and Model B
     print("\nbuilding the reference index from " + ", ".join(args.reference))
     index = overlap.load_reference(args.reference)
@@ -737,6 +797,7 @@ def main():
                 "missing_sources": missing,
                 "declared_sources_verified": bool(declared.get("verified")),
                 "hard_negatives_measured": not stats.get("unmeasured_negatives_used"),
+                "dropped_by_key_list": dict(sorted(removed.items(), key=lambda kv: -kv[1])),
                 "empty_class_folds": [{"threat": t, "fold": f} for t, f in sparse],
                 "classes_absent_from_locked_test": test_missing,
                 "reference_dirs": [Path(d).name for d in args.reference]}

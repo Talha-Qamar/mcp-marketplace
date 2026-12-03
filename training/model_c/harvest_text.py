@@ -101,9 +101,13 @@ def write_jsonl(path, rows):
 def load_exclusions(path):
     idx = json.loads(Path(path).read_text(encoding="utf-8"))
     declared = idx.get("declared_sources", {})
+    # Model C's own locked test belongs here too, or the harvest spends API calls on repositories
+    # whose rows the builder will then have to throw away -- which is how 14 rows from three
+    # locked-test repositories reached the first full build.
     return {
         "repos": {r.lower() for r in idx.get("a_repos", [])} |
-                 {r.lower() for r in idx.get("b_repos", [])},
+                 {r.lower() for r in idx.get("b_repos", [])} |
+                 {r.lower() for r in idx.get("c_locked_test_repos", [])},
         "catalogs": [c.lower() for c in
                      declared.get("model_a_v12_tool_catalogs_drop_whole_server", [])],
         "a_groups": {g.lower() for g in idx.get("a_groups", [])},

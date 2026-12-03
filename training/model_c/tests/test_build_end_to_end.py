@@ -104,26 +104,80 @@ class TestGates(BuildCase):
         # The override must leave a trace in the output, not only in a console line nobody keeps.
         self.assertFalse(manifest["declared_sources_verified"])
 
-    def test_a_row_from_an_excluded_repo_stops_the_build(self):
-        rows = pair("seen/by-model-b", "GHSA-2222-2222-2222", "2" * 40)
-        for i in range(10):
-            rows += pair(f"clean{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
+    def clean_pairs(self, n=14):
+        rows = []
+        for i in range(n):
+            pre = GOOD_FUNC.replace("report", f"report{i}")
+            post = FIXED_FUNC.replace("report", f"report{i}")
+            rows += pair(f"clean{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}",
+                         pre=pre, post=post)
+        return rows
+
+    def rows_in(self, name):
+        path = self.out / name
+        return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+    def test_a_row_from_an_excluded_repo_is_removed_and_recorded(self):
+        # The brief says the build fails if an overlap *remains*, and remains is the operative
+        # word. A row from a named repository is a mistake to remove, not a reason to abandon the
+        # dataset -- but it has to be visible, so it is counted by reason in MANIFEST.json.
+        rows = pair("seen/by-model-b", "GHSA-2222-2222-2222", "2" * 40) + self.clean_pairs()
         self.write_pairs(rows)
-        proc = self.run_build("--allow-sparse-classes")
-        self.assertNotEqual(proc.returncode, 0)
+        proc = self.run_build()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("because a key list already names them", proc.stdout)
+        manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["stats"]["dropped_by_key_list"], 2)
+        self.assertTrue(any("seen/by-model-b" in k for k in manifest["dropped_by_key_list"]),
+                        manifest["dropped_by_key_list"])
+        for name in ("fold0.jsonl", "fold1.jsonl", "fold2.jsonl", "test_locked.jsonl"):
+            for r in self.rows_in(name):
+                self.assertNotEqual(r.get("repo"), "seen/by-model-b")
+
+    def test_a_row_reusing_an_excluded_advisory_is_removed_and_recorded(self):
+        self.write_exclusions(verified=True, b_ghsa=("GHSA-3333-3333-3333",))
+        rows = pair("elsewhere/x", "GHSA-3333-3333-3333", "3" * 40) + self.clean_pairs()
+        self.write_pairs(rows)
+        proc = self.run_build()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertIn("advisory already used by Model B", manifest["dropped_by_key_list"])
+
+    def test_an_owner_whose_other_repo_is_excluded_is_also_removed(self):
+        # Grouping is by owner, so exclusion is by owner: a different repository from an author
+        # whose other work is listed is still that author's code, and one author's servers tend to
+        # share a template.
+        rows = pair("seen/some-other-repo", "GHSA-4444-4444-4444", "4" * 40) + self.clean_pairs()
+        self.write_pairs(rows)
+        proc = self.run_build()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertTrue(any("owner named in a key list: seen" in k
+                            for k in manifest["dropped_by_key_list"]),
+                        manifest["dropped_by_key_list"])
+
+    def test_an_overlap_the_key_lists_cannot_see_still_stops_the_build(self):
+        # The case removal cannot help with, and the reason gate 2 keeps no override: the row names
+        # a repository nobody listed, but its *code* is already in Model B's data. Only the content
+        # hash catches that, and it has to be fatal.
+        # Long enough to clear MIN_EVIDENCE_CHARS -- a 30-character snippet is dropped for length
+        # before the overlap check ever sees it, which is how this test first passed for free.
+        leaked = ("def already_in_model_b(target_url, token):\n"
+                  "    headers = {'Authorization': 'Bearer ' + token}\n"
+                  "    return requests.get(target_url, headers=headers, timeout=30)\n")
+        self.assertGreater(len(leaked), 40)
+        (self.ref / "train.jsonl").write_text(json.dumps(
+            {"repo": "someone/never-listed", "code": leaked,
+             "code_sha256": "1" * 64}) + "\n", encoding="utf-8")
+        rows = self.clean_pairs()
+        rows += pair("brand/new", "GHSA-9999-9999-9999", "9" * 40, pre=leaked, post=FIXED_FUNC)
+        self.write_pairs(rows)
+        proc = self.run_build()
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("Model C's independence claim", proc.stdout + proc.stderr)
-        self.assertIn("repo", proc.stderr)
+        self.assertIn("content_hash", proc.stderr)
         self.assertFalse((self.out / "fold0.jsonl").exists())
 
-    def test_a_row_reusing_an_excluded_advisory_stops_the_build(self):
-        self.write_exclusions(verified=True, b_ghsa=("GHSA-3333-3333-3333",))
-        rows = pair("clean/elsewhere", "GHSA-3333-3333-3333", "3" * 40)
-        for i in range(10):
-            rows += pair(f"clean{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
-        self.write_pairs(rows)
-        proc = self.run_build("--allow-sparse-classes")
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("ghsa", proc.stderr)
 
     def test_no_raw_files_at_all_is_a_clear_message_not_a_traceback(self):
         proc = self.run_build()
