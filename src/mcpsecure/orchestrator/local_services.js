@@ -16,6 +16,11 @@
  *               folder is MODEL_A_DIR, default model_a_service/model_a_v13. Missing
  *               venv or weights: skipped with a warning, the slot reports
  *               unavailable and the policy refuses to PASS)
+ *   model_c    model_c_service/.venv/bin/python model_c_service/serve.py
+ *              (venv + weights in MODEL_C_DIR, default model_c_service/model_c_v1.
+ *               Missing: skipped with a warning; Model C is advisory, so the scan
+ *               runs and its triage shows "unavailable". MCS_MODEL_C_STUB=1 starts
+ *               scripts/model_c_stub.py instead: fixed answers, integration only)
  *
  * Every service runs under service_guard.js (bug B-P6): the guard stops the
  * service when this process exits for any reason, SIGKILL included, and holds
@@ -58,6 +63,27 @@ const RECIPES = {
       args: ['serve.py', '--port', String(port)],
       cwd: dir,
       env: { MODEL_A_DIR: weights, HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1' },
+    };
+  },
+  model_c: port => {
+    if (process.env.MCS_MODEL_C_STUB === '1') {
+      return {
+        cmd: process.env.MCS_PYTHON || 'python3',
+        args: [path.join(ROOT, 'scripts', 'model_c_stub.py'), '--port', String(port)],
+        cwd: ROOT,
+      };
+    }
+    const dir = path.join(ROOT, 'model_c_service');
+    const venv = path.join(dir, '.venv', 'bin', 'python');
+    const weights = process.env.MODEL_C_DIR ? path.resolve(process.env.MODEL_C_DIR) : path.join(dir, 'model_c_v1');
+    if (!fs.existsSync(path.join(dir, 'serve.py'))) return { missing: 'model_c_service/serve.py not found (Model C not merged yet; MCS_MODEL_C_STUB=1 runs the stub)' };
+    if (!fs.existsSync(venv)) return { missing: 'model_c_service/.venv not found — see model_c_service/README.md (Setup)' };
+    if (!fs.existsSync(path.join(weights, 'model.safetensors'))) return { missing: `Model C weights not found in ${weights} — see model_c_service/README.md (Weights)` };
+    return {
+      cmd: venv,
+      args: ['serve.py', '--port', String(port)],
+      cwd: dir,
+      env: { MODEL_C_DIR: weights, HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1' },
     };
   },
 };
