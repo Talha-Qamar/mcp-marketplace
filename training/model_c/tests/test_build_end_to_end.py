@@ -363,6 +363,40 @@ class TestSuccessfulBuild(BuildCase):
                 for word in ("[score]", "severity", "model_a", "model_b", "finding_id"):
                     self.assertNotIn(word, head, f"{name}: {r['text'][:120]}")
 
+    def test_the_training_script_can_consume_what_the_builder_wrote(self):
+        """The seam between the builder's output and train_c.py's input.
+
+        This exact seam broke once already with release.py, which read predictions keyed by split
+        and a `text` field that did not exist. Both failures would have surfaced only after a GPU
+        run finished, so it is worth a test that needs no GPU: train_c keeps torch inside the
+        functions that use it, so everything that decides what gets reported is importable here.
+        """
+        import sys
+        sys.path.insert(0, str(HERE / "kaggle"))
+        sys.path.insert(0, str(HERE.parents[1] / "model_c_service"))
+        import train_c as tc
+
+        rows = self.rows_in("fold0.jsonl")
+        self.assertTrue(rows)
+        for field in ("id", "label", "threat", "kind", "text", "source"):
+            self.assertTrue(all(field in r for r in rows), field)
+
+        # The stored text is used verbatim, not rebuilt -- that is what keeps the string trained on
+        # identical to the one the parity check compares at 1e-3.
+        texts = tc.build_texts(rows, None)
+        self.assertEqual(texts, [r["text"] for r in rows])
+
+        labels = [r["label"] for r in rows]
+        probs = [0.9 if r["label"] else 0.05 for r in rows]
+        block = tc.report_block(rows, labels, probs, 0.9, 0.1)
+        for key in ("pr_auc", "roc_auc", "ece", "confirm_precision", "reject_npv",
+                    "uncertain_rate", "by_threat", "by_language", "by_kind", "by_source"):
+            self.assertIn(key, block)
+        self.assertEqual(sum(v["n"] for v in block["by_threat"].values()), len(rows))
+
+        base = tc.baselines(rows, labels, probs, 0.9, 0.1)
+        self.assertIn("model_c_disagreement_on_analyzer_false_positives", base)
+
     def test_no_row_carries_a_score_or_severity_into_the_evidence(self):
         # Anti-bias rule 1 is enforced in textprep, but the dataset must not smuggle it in either:
         # severity is kept as a column for the decision rule and must stay out of the text.
