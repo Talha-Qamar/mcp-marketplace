@@ -13,7 +13,7 @@
  *               and the policy refuses to PASS)
  *   model_a    model_a_service/.venv/bin/python model_a_service/serve.py
  *              (venv + trained weights from model_a_service/README.md; the weights
- *               folder is MODEL_A_DIR, default model_a_service/model_a_v1. Missing
+ *               folder is MODEL_A_DIR, default model_a_service/model_a_v13. Missing
  *               venv or weights: skipped with a warning, the slot reports
  *               unavailable and the policy refuses to PASS)
  */
@@ -45,7 +45,7 @@ const RECIPES = {
   model_a: port => {
     const dir = path.join(ROOT, 'model_a_service');
     const venv = path.join(dir, '.venv', 'bin', 'python');
-    const weights = process.env.MODEL_A_DIR ? path.resolve(process.env.MODEL_A_DIR) : path.join(dir, 'model_a_v1');
+    const weights = process.env.MODEL_A_DIR ? path.resolve(process.env.MODEL_A_DIR) : path.join(dir, 'model_a_v13');
     if (!fs.existsSync(venv)) return { missing: 'model_a_service/.venv not found — see model_a_service/README.md (Setup)' };
     if (!fs.existsSync(path.join(weights, 'model.safetensors'))) return { missing: `Model A weights not found in ${weights} — see model_a_service/README.md (Weights)` };
     return {

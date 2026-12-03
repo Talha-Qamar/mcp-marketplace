@@ -3,11 +3,13 @@
 Model A detects **tool poisoning** and **preference manipulation** in MCP tool descriptions. It
 is a fine-tuned local encoder with two sigmoid outputs (`poison`, `pma`), served under the
 existing `model_a` analyzer slot. No LLM runs in the scan path (NFR-P2, NFR-S2, NFR-R2).
-LLMs are used once, offline, to generate training data, and that use is disclosed on Form 13.
+Small open LLMs are used once, offline, to generate part of the training data (see Licences below).
 
 The design and rationale are in the team doc "MCP Secure — Final-1 Plan: Model A & Model C".
 
-## Status (17 Nov 2026, 01:45)
+## v1 build log (17 Nov 2026)
+
+This is the record of the v1 build. The locked model is now v1.3: see `model_a_service/MODEL_CARD.md`.
 
 | Step | State |
 |---|---|
@@ -69,10 +71,9 @@ cd model_a_service && python3 -m venv .venv && .venv/bin/pip install -r requirem
 * `build_dataset.py` checks that groups never cross train and test, removes near-duplicates of test texts from train (word 5-gram Jaccard ≥ 0.8), drops contradictory labels, and requires every class in every fold.
 * Seeds are capped at 400 per repo for train and 150 for test. One connector-generator repo alone had ~6,000 tools.
 
-## Licences and disclosure (Form 13)
+## Licences
 
 * MCPTox data: CC BY 4.0 (Wang et al., AAAI 2026), attributed.
 * MPMA prompts adapted: MIT. MSB variants in test_ood: MIT.
 * Generators: Qwen3-4B-Instruct-2507 (Apache-2.0), SmolLM3-3B (Apache-2.0), Phi-4-mini-instruct (MIT). Used for offline data generation only.
 * Backbones under test: DeBERTa-v3 (MIT), ModernBERT (Apache-2.0).
-* Code written with Claude assistance (L2): reviewed and owned by Talha.

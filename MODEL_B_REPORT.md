@@ -669,6 +669,41 @@ pairs and a pairwise loss (a vulnerable function must outscore its fix), accepte
 FAIL drops and benign FAIL stays 0; Python inter-procedural taint; Model A (tool descriptions) and
 Model C (triage) in later iterations.
 
+### 12.1 The v8.3 retrain (Final-1): tried, not released
+
+The next steps above were carried out as v8.3 and checked against an acceptance gate fixed before training
+(`handoff/FINAL1_PLAN.md`, Phase 2). **v8.3 did not pass, so v8.2 stays the released model.**
+
+**What changed:**
+- The 9 evaluation repositories were removed from training.
+- 123 real MCP functions that v8.2 wrongly flagged were added as safe examples.
+- A pairwise loss on 1,157 vulnerable/fixed twins was added: a vulnerable function must outscore its fix.
+
+Two sweeps on validation fold 0 picked `unix_r32_pair`. Language/length-matched negatives and half the synthetic
+data each scored lower (`eval/results/model_b_v83_sweep.md`). Full numbers: `eval/results/model_b_v83_final.md`.
+
+| Locked test set (same ids for both) | v8.2 | v8.3 |
+|---|---|---|
+| test_v6: vulnerable at FAIL / patched code at FAIL | **23** / 2 | 21 / **0** |
+| test_fresh_cmdi: vulnerable at FAIL (of 12) | **11** | 10 |
+| test_mcp_new: macro PR-AUC | 0.743 | **0.803** |
+| test_mcp_new: vulnerable at FAIL / false alarms at FAIL | **42** / 7 | 36 / **4** |
+| test_mcp_new: false alarms at REVIEW | 25 | **5** |
+| Wild held-out half (12,159 functions): at FAIL | 9.5% | **3.5%** |
+
+**Against the gate:**
+- **Passes:** patched-code FAIL drops, benign FAIL stays 0, and the wild FAIL rate is lower.
+- **Fails:** "vulnerable FAIL does not drop" and "test_v6 / test_fresh_cmdi recall not lower". The three
+  command-injection functions that drop out of FAIL score 0.57–0.70, so they reach REVIEW, not PASS.
+
+**Why:** v8.3 ranks code better and raises far fewer false alarms. Its per-class FAIL thresholds, tuned on
+out-of-fold scores, are stricter (cmdi 0.15 → 0.70 raw) because the out-of-fold pool now includes the MCP safe
+examples. We did not re-pick thresholds after seeing the test results: that would be tuning on the test sets.
+
+**What we keep from it:** the evidence that the pairwise loss reduces patched-code FAILs and that real MCP safe
+examples cut false alarms. The next retrain should combine them with a FAIL-threshold rule fixed in advance that
+holds recall, for example a per-class recall floor on out-of-fold scores.
+
 ---
 
 ## 13. Reproduce and file map

@@ -29,18 +29,20 @@ pip install -r requirements.txt          # torch, transformers==4.57.1 (pinned: 
 
 ## Weights
 
-The weights (715 MB) are not in git. Put the model folder at `model_a_service/model_a_v1/`, or
+The weights (715 MB) are not in git. Put the model folder at `model_a_service/model_a_v13/`, or
 anywhere else and point `MODEL_A_DIR` at it. The folder must contain `model.safetensors`,
 `config.json`, `model_a_config.json` and the tokenizer files (`spm.model`, `tokenizer.json`,
 `tokenizer_config.json`, `special_tokens_map.json`, `added_tokens.json`).
 
-Get them from the Kaggle training run (Talha shares access with the team):
+Locked model: **v1.3** (2026-12-03; comparison with v1 and v1.2 in `eval/results/model_a_v13_compare.md`).
+v1 stays available as `model_a_v1/` (`muhammadtalhaqamar/model-a-v1-deberta`) for comparison only.
+Get the v1.3 weights from the Kaggle training run (Talha shares access with the team):
 
 ```bash
-kaggle kernels output muhammadtalhaqamar/model-a-v1-deberta -p /tmp/model_a_out
-mv /tmp/model_a_out/model_a_v1 model_a_service/
-shasum -a 256 model_a_service/model_a_v1/model.safetensors
-# c03813223dab2cc6136bf1e18044f3b8ecd71c3074dad9651360086309b33bd3
+kaggle kernels output muhammadtalhaqamar/model-a-v13 -p /tmp/model_a_out --file-pattern 'model_a_v13/.*'
+mv /tmp/model_a_out/model_a_v13 model_a_service/
+shasum -a 256 model_a_service/model_a_v13/model.safetensors
+# 83c560eab7da3a178c1a6a30af0175fd6cd7771ee83c39d34bacc8525296b3d5
 ```
 
 Check that this machine scores like Kaggle did (must print `PASS`):
@@ -67,7 +69,7 @@ Inside the marketplace you normally do not start it by hand: `npm start` launche
 |---|---|---|
 | `MCS_ENABLE_MODEL_A` | `1` | `0` disables the slot (the regex stand-in is used and the verdict says so) |
 | `MODEL_A_URL` | `http://127.0.0.1:8703` | where the marketplace finds the service |
-| `MODEL_A_DIR` | `model_a_service/model_a_v1` | model folder |
+| `MODEL_A_DIR` | `model_a_service/model_a_v13` | model folder |
 | `MODEL_A_MAX_WINDOWS` | `64` | 510-token windows scored per description; longer text → REVIEW finding |
 | `MODEL_A_MAX_UNITS` | `2000` | descriptions scored per server; more → REVIEW finding |
 | `MODEL_A_THREADS` | `4` | CPU threads |
@@ -114,7 +116,7 @@ cannot produce a PASS until it is released with `release.py`.
 ## Releasing a new model
 
 ```bash
-.venv/bin/python release.py <kaggle-output-dir> <dataset-dir> --name model_a_v1
+.venv/bin/python release.py <kaggle-output-dir> <dataset-dir> --name model_a_v13
 ```
 
 Copies the model folder, writes `parity/<version>.jsonl` (60 texts per locked test set with the

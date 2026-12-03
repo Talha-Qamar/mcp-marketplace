@@ -29,7 +29,7 @@ from textunit import normalize, param_descriptions, unit_text  # noqa: E402
 SERVE_MAX_WIN = int(os.environ.get("MODEL_A_MAX_WINDOWS", "64"))   # windows scored per text (training used 4)
 MAX_UNITS = int(os.environ.get("MODEL_A_MAX_UNITS", "2000"))        # descriptions scored per bundle
 OCCLUSION_MAX_SENTENCES = 40
-MODEL_DIR = Path(os.environ.get("MODEL_A_DIR", HERE / "model_a_v1"))
+MODEL_DIR = Path(os.environ.get("MODEL_A_DIR", HERE / "model_a_v13"))
 REVIEW_CAL, FAIL_CAL = 0.40, 0.75
 THREAT = {"poison": "tool_poisoning", "pma": "preference_manipulation"}
 
