@@ -32,6 +32,26 @@ pending (Mustafa). Each result says which analyzers it ran with.
 | Adversarial | `npm run eval:adversarial` | 20 of 32 as expected. All 12 misses are the same fail-closed REVIEW, `required_analyzer_unavailable` (Model A and B down). None is a wrong PASS or FAIL. Re-run in §1.6 |
 | Browser (E2E) | `npm run test:e2e` (run against the installed Google Chrome; Playwright's own Chromium 1248 is not downloaded) | 16 tests: **11 pass, 3 fail, 2 skipped** (live testbed, needs network). Failures: I-20 to I-22 |
 
+### 1.1b Run of 2026-12-03 with Model B installed (same Mac)
+
+Model B v8.2 set up from `model_b_service/README.md`: Python 3.13.11 venv (the pinned `torch 2.14.1`,
+`transformers 5.19.0` and `peft 0.21.2` install on 3.13), `js/` extractor, and `microsoft/unixcoder-base` at its
+pinned commit cached once. Model A is still not installed (weights need Kaggle).
+
+| Suite | Configuration | Result |
+|---|---|---|
+| Model B health | `serve.py --port 8765` | `model-b-v8`, hash `sha256:3276ec25…` = the pin in `ruleset.json` |
+| Conformance :8765 (Model B) | | **pass** |
+| Model B parity (`parity_check.py`) | | **not run**: needs the Kaggle dataset `model-b-v8-data` (Talha's release check, §3.2) |
+| Node tests | Model B + AST + Model C stub, **Model A off** (`MCS_ENABLE_MODEL_A=0`, regex stand-in in its slot) | 87 tests: **86 pass, 1 fail** before the fix below; after it, 86 pass and 1 skipped |
+| Node tests | Model B + AST, Model A **missing** (default config) | first run: **3 fail** (`api.test.js`, two submission cases in `resilience.test.js`): every demo scan was a fail-closed REVIEW and each submission waited 5 min for Model A. **Test bug, fixed** (I-29) |
+| Adversarial | Model B + AST, Model A off | **27 of 32 as expected, 0 regressions.** All code cases (p01–p14, t01–t04, s01–s06) and x04 (hidden characters) and x08 (description vs code) pass. The 5 misses are x01–x03, x05, x06: tool-description attacks that only Model A catches, reported as out of scope while it is off |
+
+| id | area | input | expected | actual | result | bug and fix |
+|---|---|---|---|---|---|---|
+| I-29 | test gating (failure) | Model B installed, Model A missing; `api.test.js`, `resilience.test.js` | the tests that expect demo verdicts skip, naming what is missing | they ran and failed (REVIEW instead of PASS; "submissions did not settle") | fail → **fixed** | gates checked only for Model B. `test/model_services.js` now checks both required models (commit `49aeed6`) |
+| I-30 | test gating (edge) | Model A turned off (`MCS_ENABLE_MODEL_A=0`); `pipeline.test.js` demo verdicts | skip: `db-helper`'s expected REVIEW comes from Model A (PMA) | failed: `db-helper` PASS (the regex stand-in does not flag it) | fail → **fixed** | the test now skips when Model A is not the trained model. With Model A on, it runs as before |
+
 ### 1.2 Integration cases (automated)
 
 | id | area | input | expected | actual | result | bug and fix |
@@ -104,8 +124,7 @@ longer set). Fixed and tested (`policy.test.js`, "a capped finding names the ana
 
 ### 1.6 Still to run: full check with every model
 
-Needs, on the demo machine: the Model B venv (`model_b_service/README.md`, ~1 GB, plus `microsoft/unixcoder-base`,
-~500 MB), the Model A venv and v1.3 weights (Kaggle `muhammadtalhaqamar/model-a-v13`, 715 MB, Kaggle access from
+Model B is now installed on this Mac (§1.1b). Still needed: the Model A venv and v1.3 weights (Kaggle `muhammadtalhaqamar/model-a-v13`, 715 MB, Kaggle access from
 Talha), and Model C from Mustafa (or the stub). Then:
 `npm test` (expect 87 of 87, no skips), `npm run conformance` for :8701 / :8703 / :8704 / :8765,
 `npm run test:e2e`, `npm run eval:adversarial` (expect 32 of 32), `node scripts/verify_real_demo.js` (17 of 17;
