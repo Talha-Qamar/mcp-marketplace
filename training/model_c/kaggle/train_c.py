@@ -53,6 +53,11 @@ REQUIRED_TRANSFORMERS = "5.20.2"
 BATCH_WINDOWS = 16          # windows per forward pass, not examples; a T4 holds this at 1024 tokens
 EVAL_BATCH_WINDOWS = 32
 GRAD_ACCUM_EXAMPLES = 8
+# Examples whose graphs are live at once. An example can hold up to max_windows windows of max_len
+# tokens, so 8 at a time is up to 32 x 1,024 of ModernBERT activations retained until backward --
+# close to a 15.6 GB T4's limit. Two keeps it bounded, and the optimiser step is identical because
+# the sub-group losses are scaled to average over the whole chunk.
+SUBGROUP_EXAMPLES = 2
 LR_GRID = (2e-5, 3e-5)
 EPOCH_GRID = (2, 3)
 TARGET_CONFIRM_PRECISION = 0.90
@@ -166,7 +171,14 @@ def pooled_logits(model, tok, window_sets, torch, device, batch_windows, grad=Fa
             owner.append(i)
     if not flat:
         return torch.zeros(len(window_sets), device=device)
-    pooled = torch.full((len(window_sets),), float("-inf"), device=device)
+
+    # Collect each example's window logits and then stack-and-max, rather than writing them one at
+    # a time into a pre-filled tensor with `pooled[j] = maximum(pooled[j], col[k])`. That version
+    # did repeated in-place index assignment into a tensor created with requires_grad=False and
+    # then relied on autograd to thread gradients back through every one of those writes -- which
+    # is fragile in a way that shows up as a runtime autograd error on the GPU, not here.
+    # `torch.stack(...).max()` is one recorded op per example and obviously correct.
+    per_example = [[] for _ in window_sets]
     ctx = torch.enable_grad() if grad else torch.no_grad()
     with ctx:
         for b in range(0, len(flat), batch_windows):
@@ -174,9 +186,9 @@ def pooled_logits(model, tok, window_sets, torch, device, batch_windows, grad=Fa
             logits = model(input_ids=ids.to(device), attention_mask=att.to(device)).logits.float()
             col = logits[:, -1] if logits.shape[-1] > 1 else logits[:, 0]
             for k in range(col.shape[0]):
-                j = owner[b + k]
-                pooled[j] = torch.maximum(pooled[j], col[k])
-    return pooled
+                per_example[owner[b + k]].append(col[k])
+    return torch.stack([torch.stack(vals).max() if vals
+                        else torch.zeros((), device=device) for vals in per_example])
 
 
 # -------------------------------------------------------------------------- metrics
@@ -426,7 +438,11 @@ def train_once(train_rows, val_rows, cfg, tok, lr, epochs, device, textprep,
     labels = [float(r["label"]) for r in train_rows]
 
     optim = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
-    steps = max(1, (len(train_rows) // GRAD_ACCUM_EXAMPLES) * epochs)
+    # Ceiling, not floor: the loop below steps once per chunk and the last chunk is usually short,
+    # so a floor leaves the scheduler short of the real step count and the final steps run at the
+    # end-of-schedule learning rate.
+    per_epoch = -(-len(train_rows) // GRAD_ACCUM_EXAMPLES)
+    steps = max(1, per_epoch * epochs)
     sched = torch.optim.lr_scheduler.OneCycleLR(optim, max_lr=lr, total_steps=steps,
                                                 pct_start=0.1, anneal_strategy="linear")
     loss_fn = torch.nn.BCEWithLogitsLoss()
@@ -441,18 +457,28 @@ def train_once(train_rows, val_rows, cfg, tok, lr, epochs, device, textprep,
         for b in range(0, len(order), GRAD_ACCUM_EXAMPLES):
             chunk = order[b:b + GRAD_ACCUM_EXAMPLES]
             optim.zero_grad(set_to_none=True)
-            pooled = pooled_logits(model, tok, [train_windows[i] for i in chunk], torch, device,
-                                   BATCH_WINDOWS, grad=True)
-            y = torch.tensor([labels[i] for i in chunk], device=device)
-            loss = loss_fn(pooled, y)
-            loss.backward()
+            # Real gradient accumulation, in sub-groups. The previous version built the graph for
+            # all 8 examples -- up to 32 windows of 1,024 tokens -- and called backward once, so
+            # every window's activations stayed live until then. On a 15.6 GB T4 that is close to
+            # the limit and fails as an out-of-memory error minutes into a run, which is an
+            # expensive way to find out. Backward per sub-group frees each graph as it goes; the
+            # optimiser step is unchanged because the losses are scaled to average over the chunk.
+            total = 0.0
+            for s in range(0, len(chunk), SUBGROUP_EXAMPLES):
+                sub = chunk[s:s + SUBGROUP_EXAMPLES]
+                pooled = pooled_logits(model, tok, [train_windows[i] for i in sub], torch, device,
+                                       BATCH_WINDOWS, grad=True)
+                y = torch.tensor([labels[i] for i in sub], device=device)
+                loss = loss_fn(pooled, y) * (len(sub) / len(chunk))
+                loss.backward()
+                total += float(loss)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optim.step()
             if done < steps:
                 sched.step()
                 done += 1
-            running += float(loss)
-        log(f"    epoch {epoch + 1}/{epochs} loss {running / max(1, len(order) // GRAD_ACCUM_EXAMPLES):.4f}")
+            running += total
+        log(f"    epoch {epoch + 1}/{epochs} loss {running / max(1, per_epoch):.4f}")
 
     val_logits = predict(model, val_rows, cfg, tok, device, textprep, include_score)
     return model, val_logits
