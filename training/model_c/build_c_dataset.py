@@ -559,19 +559,31 @@ def add_model_text(rows, stats):
 
 
 def check_no_leak(rows, stats):
-    """Anti-bias rule 1, asserted on the built text rather than trusted.
+    """Anti-bias rule 1, exercised rather than grepped for.
 
-    The formatter is the only place that decides this, and it has seven tests of its own. This is
-    the belt: if a future source smuggles a severity word into the evidence itself, the text carries
-    it and no test downstream would look."""
-    banned = ("[SCORE]", "severity", "model_a", "model_b", "ast_taint", "ts_taint", "finding_id")
+    The first version of this searched each input's header for words like "severity" and "score".
+    On the real harvest that flagged nine rows whose *functions are named* `score`, `score_leaky`
+    and `gamma_severity_glm` -- a ranking helper in one server, an actuarial model in another. Those
+    names are evidence, and the gate would have stopped a correct build over them.
+
+    The header is built from the threat, the kind and the tool signature, all of which come from the
+    bundle. There is no analyzer data in it to find, so looking for words was testing the wrong
+    thing. What rule 1 actually says is that the input must not depend on what the analyzer thought
+    -- so each row's input is built a second time with a score, a severity, an analyzer slot, a
+    finding id and a score-quoting summary attached to the finding, and the text must come out
+    byte-identical. That has no false positives and fails the moment `build_input` starts carrying
+    any of them.
+    """
     offenders = []
     for row in rows:
-        head = row["text"].split("[EVIDENCE]")[0].lower()
-        for word in banned:
-            if word.lower() in head:
-                offenders.append((row["id"][:12], word))
-                break
+        bundle, finding = as_bundle(row)
+        told = dict(finding, score=0.9137, severity="high", slot="model_b",
+                    finding_id="sha256:" + "a" * 64,
+                    summary="model score 0.91 indicates command injection")
+        if textprep.build_input(told, bundle)["text"] != row["text"]:
+            offenders.append((row["id"][:12], "input changes when the analyzer's verdict is attached"))
+        elif "[SCORE]" in row["text"]:
+            offenders.append((row["id"][:12], "[SCORE] marker present; that is the ablation format"))
     stats["leak_check_rows"] = len(rows)
     return offenders
 

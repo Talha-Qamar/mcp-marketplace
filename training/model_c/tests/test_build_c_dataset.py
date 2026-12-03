@@ -446,6 +446,60 @@ class TestTextPairs(unittest.TestCase):
         self.assertEqual([r["evidence"] for r in a], [r["evidence"] for r in b])
 
 
+class TestNoLeakGate(unittest.TestCase):
+    """Anti-bias rule 1, and the false positive the first version of this gate had.
+
+    Grepping the input header for "severity" and "score" flagged nine real rows whose functions are
+    *named* `score`, `score_leaky` and `gamma_severity_glm` -- a ranking helper and an actuarial
+    model. Those names are evidence. The gate would have stopped a correct build over them.
+    """
+
+    def built(self, tool_name, evidence=None, kind="code", threat="ssrf"):
+        row = {"id": bcd.row_id(kind, threat, tool_name), "kind": kind, "threat": threat,
+               "label": 0, "evidence": evidence or
+               "def f(u):\n    return requests.get(u, timeout=5)\n",
+               "tool_name": tool_name, "tool_params": [], "language": "python",
+               "path": "src/x.py", "group": "owner:o", "repo": "o/r", "source": "test"}
+        return bcd.add_model_text([row], Counter())[0]
+
+    def test_a_function_named_score_is_not_a_leak(self):
+        row = self.built("score")
+        self.assertIn("[TOOL] score", row["text"])
+        self.assertEqual(bcd.check_no_leak([row], Counter()), [])
+
+    def test_a_function_named_gamma_severity_glm_is_not_a_leak(self):
+        row = self.built("gamma_severity_glm")
+        self.assertEqual(bcd.check_no_leak([row], Counter()), [])
+
+    def test_a_parameter_named_severity_is_not_a_leak(self):
+        row = self.built("get_alerts")
+        row["tool_params"] = ["severity", "region"]
+        row = bcd.add_model_text([row], Counter())[0]
+        self.assertIn("severity", row["text"])
+        self.assertEqual(bcd.check_no_leak([row], Counter()), [])
+
+    def test_the_gate_still_catches_an_input_that_depends_on_the_verdict(self):
+        # The thing rule 1 forbids: a text that changes when the analyzer's verdict is attached.
+        row = self.built("handler")
+        row["text"] = row["text"] + " [SCORE] 0.91"
+        offenders = bcd.check_no_leak([row], Counter())
+        self.assertEqual(len(offenders), 1)
+        self.assertIn("changes", offenders[0][1])
+
+    def test_the_gate_counts_what_it_checked(self):
+        stats = Counter()
+        rows = [self.built(f"f{i}") for i in range(4)]
+        bcd.check_no_leak(rows, stats)
+        self.assertEqual(stats["leak_check_rows"], 4)
+
+    def test_evidence_mentioning_severity_is_kept(self):
+        # Real handler code often mentions these words; the evidence is the point of the row.
+        row = self.built("alerts", evidence="def alerts(sev):\n"
+                                            "    return db.query('severity', sev)\n")
+        self.assertIn("severity", row["text"])
+        self.assertEqual(bcd.check_no_leak([row], Counter()), [])
+
+
 class TestRowId(unittest.TestCase):
     def test_whitespace_does_not_change_the_id(self):
         self.assertEqual(bcd.row_id("code", "ssrf", "a  b\nc"), bcd.row_id("code", "ssrf", "a b c"))
