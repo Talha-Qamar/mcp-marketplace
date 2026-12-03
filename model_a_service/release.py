@@ -2,7 +2,7 @@
 """
 Install a trained Model A into the service and register it with the marketplace.
 
-  python release.py <kaggle-output-dir> <dataset-dir> [--name model_a_v1] [--ruleset ../src/mcpsecure/ruleset.json]
+  python release.py <kaggle-output-dir> <dataset-dir> [--name model_a_v13] [--ruleset ../src/mcpsecure/ruleset.json]
 
   1. copies the model folder (<kaggle-output-dir>/<name>/) into model_a_service/<name>/
      (skipped when it is already there with the same files, e.g. the 1.4 GB weights on a laptop);
@@ -29,7 +29,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("kaggle_dir")
     ap.add_argument("dataset_dir", help="the dataset the model was evaluated on (holds test_*.jsonl, wild_eval.jsonl)")
-    ap.add_argument("--name", default="model_a_v1")
+    ap.add_argument("--name", default="model_a_v13")
     ap.add_argument("--ruleset", default=str(HERE.parent / "src" / "mcpsecure" / "ruleset.json"))
     a = ap.parse_args()
     src, ds = Path(a.kaggle_dir), Path(a.dataset_dir)
@@ -75,7 +75,7 @@ def main():
                                    "new model is released. A slot reporting a different hash cannot PASS.")
     rs_path.write_text(json.dumps(rs, indent=2, ensure_ascii=False) + "\n")
     print(f"model_a pinned to sha256:{h} -> {rs_path}")
-    print(f"serve it with MODEL_A_DIR={dst}" if a.name != "model_a_v1" else "")
+    print(f"serve it with MODEL_A_DIR={dst}" if a.name != "model_a_v13" else "")
 
 
 if __name__ == "__main__":

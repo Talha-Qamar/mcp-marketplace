@@ -46,4 +46,6 @@ see `model_a_v12_compare.md`).
 - v1.3 is the candidate to lock. It is close to v1 on every locked set, and it has no LLM-generated poison or
   template rows. Its PMA data follows published methods (`documents/research_papers/README.md`). Its short
   override and tool-transfer training data come from public datasets, which v1's locked sets don't measure.
-- Muhammad's hand-written set (`final1/handwritten-a`, not pushed yet) is the clean test that confirms v1 or v1.3.
+- **Locked 2026-12-03** (team lead's decision): released with `model_a_service/release.py`, parity PASS (240 texts,
+  max difference 1e-5 vs Kaggle), pinned `sha256:7954c15e…`. Service tests 16/16 (1 skipped), conformance PASS, `npm test` 71/71.
+- Muhammad's hand-written set (`final1/handwritten-a`, not pushed yet) is reported as the clean test once it lands.
