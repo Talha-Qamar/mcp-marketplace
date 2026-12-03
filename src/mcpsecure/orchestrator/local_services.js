@@ -16,6 +16,10 @@
  *               folder is MODEL_A_DIR, default model_a_service/model_a_v13. Missing
  *               venv or weights: skipped with a warning, the slot reports
  *               unavailable and the policy refuses to PASS)
+ *
+ * Every service runs under service_guard.js (bug B-P6): the guard stops the
+ * service when this process exits for any reason, SIGKILL included, and holds
+ * the service's stderr so a log write never hits a closed pipe.
  */
 
 const { spawn } = require('child_process');
@@ -24,6 +28,7 @@ const path = require('path');
 const { loadRegistry } = require('./registry');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
+const GUARD = path.join(__dirname, 'service_guard.js');
 const children = [];
 
 const RECIPES = {
@@ -75,6 +80,27 @@ async function waitHealthy(url, timeoutMs) {
   return false;
 }
 
+/**
+ * Start one service ({cmd, args, cwd, env}) under service_guard.js and keep it
+ * in `children`. Its stdin is a pipe we never write to: when this process exits,
+ * the pipe closes and the guard stops the service (B-P6).
+ */
+function startService(recipe, { name = recipe.cmd, log = console.log } = {}) {
+  const child = spawn(process.execPath, [GUARD, recipe.cmd, ...(recipe.args || [])], {
+    cwd: recipe.cwd,
+    env: { ...process.env, ...(recipe.env || {}) },
+    stdio: ['pipe', 'ignore', 'pipe'],
+  });
+  child.stdin.on('error', () => { /* guard gone */ });
+  let tail = '';
+  child.stderr.on('data', d => { tail = (tail + d).slice(-2000); });
+  child.on('exit', code => {
+    if (code) log(`[MCS] analyzer ${name} exited with code ${code}: ${tail.trim().split('\n').slice(-2).join(' | ')}`);
+  });
+  children.push(child);
+  return child;
+}
+
 /** Start missing local services; resolves when each is healthy or has given up. */
 async function ensureLocalAnalyzers({ timeoutMs = 120000, log = console.log } = {}) {
   if (process.env.MCS_SPAWN_ANALYZERS === '0') return;
@@ -86,17 +112,7 @@ async function ensureLocalAnalyzers({ timeoutMs = 120000, log = console.log } = 
     const recipe = RECIPES[slot.id](Number(u.port));
     if (recipe.missing) { log(`[MCS] ⚠ analyzer ${slot.id} not started: ${recipe.missing}`); return; }
     log(`[MCS] starting analyzer ${slot.id} on ${slot.url} …`);
-    const child = spawn(recipe.cmd, recipe.args, {
-      cwd: recipe.cwd,
-      env: { ...process.env, ...(recipe.env || {}) },
-      stdio: ['ignore', 'ignore', 'pipe'],
-    });
-    let tail = '';
-    child.stderr.on('data', d => { tail = (tail + d).slice(-2000); });
-    child.on('exit', code => {
-      if (code) log(`[MCS] analyzer ${slot.id} exited with code ${code}: ${tail.trim().split('\n').slice(-2).join(' | ')}`);
-    });
-    children.push(child);
+    startService(recipe, { name: slot.id, log });
     const ok = await waitHealthy(slot.url, timeoutMs);
     log(ok ? `[MCS] analyzer ${slot.id} ready` : `[MCS] ⚠ analyzer ${slot.id} did not become healthy within ${timeoutMs / 1000}s`);
   }));
@@ -134,11 +150,11 @@ function stopLocalAnalyzers() {
   for (const c of children) { try { c.kill(); } catch (_) { /* gone */ } }
 }
 
-for (const sig of ['exit', 'SIGINT', 'SIGTERM']) {
+for (const sig of ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(sig, () => {
     stopLocalAnalyzers();
     if (sig !== 'exit') process.exit(0);
   });
 }
 
-module.exports = { ensureLocalAnalyzers, stopLocalAnalyzers, waitForRequiredAnalyzers };
+module.exports = { ensureLocalAnalyzers, startService, stopLocalAnalyzers, waitForRequiredAnalyzers };
