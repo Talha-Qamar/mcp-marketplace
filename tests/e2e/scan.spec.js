@@ -26,6 +26,7 @@ for (const [slug, verdict, analyzerText] of [
 }
 
 test('scan page: the code analyzers are real, and Model A has its own card', async ({ page }) => {
+  test.skip(process.env.MCS_ENABLE_MODEL_A === '0', 'Model A is turned off (MCS_ENABLE_MODEL_A=0)');
   await page.goto('/scan');
   await page.fill('#server-slug-input', 'weather-tools');
   await page.click('#scan-btn');
