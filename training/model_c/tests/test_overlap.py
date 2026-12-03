@@ -243,3 +243,60 @@ class TestTextRows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLockedTestIsExcluded(unittest.TestCase):
+    """Model C's own locked test must not appear in its training data.
+
+    The plan builds C's locked test from the 17 real-demo servers and run7gpu's REVIEW scans. Those
+    repositories belong to neither Model A's nor Model B's data, so nothing else in the exclusion
+    index would bar them -- a row from one of them in training is a plain train/test leak in C's own
+    evaluation, and no other gate would notice.
+
+    Found while checking whether the harvest had already picked any of them up. It had not, but the
+    first check said so for the wrong reason: `real_demo.json` stores `repo` as a full URL while the
+    harvest stores `owner/name`, and comparing the two spellings matches nothing, which looks
+    exactly like "no overlap".
+    """
+
+    EXCL = {
+        "a_repos": [], "b_repos": [], "b_ghsa": [],
+        "c_locked_test_repos": ["burtthecoder/mcp-maigret", "aiondadotcom/mcp-ssh"],
+        "c_locked_test_commits": ["f086de5eb7d95af73ff8ba0de9eb3e8827ed4e1b"],
+    }
+
+    def test_a_locked_test_repo_is_a_violation(self):
+        rows = [{"id": "r1", "repo": "burtthecoder/mcp-maigret", "code": "def f():\n    pass\n"}]
+        got = overlap.check(rows, overlap.ReferenceIndex(), self.EXCL)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0][1], "repo")
+
+    def test_the_url_spelling_matches_the_slug_spelling(self):
+        # The bug that made the first check meaningless.
+        rows = [{"id": "r2", "provenance_url":
+                 "https://github.com/BurtTheCoder/mcp-maigret/blob/main/src/index.ts",
+                 "code": "def f():\n    pass\n"}]
+        got = overlap.check(rows, overlap.ReferenceIndex(), self.EXCL)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0][1], "repo")
+
+    def test_a_locked_test_commit_is_a_violation(self):
+        rows = [{"id": "r3", "repo": "someone/else",
+                 "commit": "F086DE5EB7D95AF73FF8BA0DE9EB3E8827ED4E1B",
+                 "code": "def f():\n    pass\n"}]
+        got = overlap.check(rows, overlap.ReferenceIndex(), self.EXCL)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0][1], "commit")
+        self.assertIn("locked test", got[0][3])
+
+    def test_an_unrelated_repo_still_passes(self):
+        rows = [{"id": "r4", "repo": "nobody/unrelated", "code": "def g():\n    return 7\n"}]
+        self.assertEqual(overlap.check(rows, overlap.ReferenceIndex(), self.EXCL), [])
+
+    def test_the_real_index_carries_the_locked_test_keys(self):
+        import json
+        from pathlib import Path
+        idx = json.loads((Path(__file__).resolve().parents[1] / "exclusions.json")
+                         .read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(idx.get("c_locked_test_repos", [])), 17)
+        self.assertIn("burtthecoder/mcp-maigret", idx["c_locked_test_repos"])

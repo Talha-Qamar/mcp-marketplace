@@ -1,0 +1,227 @@
+{
+ "seed": 20261203,
+ "folds": 3,
+ "files": {
+  "fold0.jsonl": {
+   "rows": 1500,
+   "positives": 750,
+   "by_kind": {
+    "code": 468,
+    "text": 1032
+   },
+   "by_threat": {
+    "code_injection": 126,
+    "command_injection": 42,
+    "path_traversal": 106,
+    "sql_injection": 6,
+    "ssrf": 130,
+    "tool_poisoning": 1032,
+    "unsafe_deserialization": 58
+   },
+   "by_source": {
+    "ghsa_post_fix": 126,
+    "ghsa_pre_fix": 234,
+    "mcp_benign": 108,
+    "mcp_description_clean": 516,
+    "mcp_description_poisoned": 516
+   },
+   "by_language": {
+    "javascript": 68,
+    "python": 329,
+    "typescript": 71
+   },
+   "groups": 87,
+   "sha256": "9e8572c0be08fa1298bfa9e2f189595490e5be1df3eb46c96e708874009964fc",
+   "bytes": 3508517
+  },
+  "fold1.jsonl": {
+   "rows": 1494,
+   "positives": 709,
+   "by_kind": {
+    "code": 462,
+    "text": 1032
+   },
+   "by_threat": {
+    "code_injection": 144,
+    "command_injection": 24,
+    "path_traversal": 78,
+    "sql_injection": 76,
+    "ssrf": 114,
+    "tool_poisoning": 1032,
+    "unsafe_deserialization": 26
+   },
+   "by_source": {
+    "ghsa_post_fix": 102,
+    "ghsa_pre_fix": 193,
+    "mcp_benign": 167,
+    "mcp_description_clean": 516,
+    "mcp_description_poisoned": 516
+   },
+   "by_language": {
+    "javascript": 165,
+    "python": 267,
+    "typescript": 30
+   },
+   "groups": 84,
+   "sha256": "1be52e6ec183708dd57a609b05d46f6729893c7f173dc19ab352feb7a1831ef7",
+   "bytes": 3785708
+  },
+  "fold2.jsonl": {
+   "rows": 1358,
+   "positives": 679,
+   "by_kind": {
+    "code": 326,
+    "text": 1032
+   },
+   "by_threat": {
+    "code_injection": 128,
+    "command_injection": 18,
+    "path_traversal": 80,
+    "sql_injection": 12,
+    "ssrf": 84,
+    "tool_poisoning": 1032,
+    "unsafe_deserialization": 4
+   },
+   "by_source": {
+    "ghsa_post_fix": 95,
+    "ghsa_pre_fix": 163,
+    "mcp_benign": 68,
+    "mcp_description_clean": 516,
+    "mcp_description_poisoned": 516
+   },
+   "by_language": {
+    "javascript": 144,
+    "python": 170,
+    "typescript": 12
+   },
+   "groups": 91,
+   "sha256": "202e357fda504710980c2d025e1f430490c92a78df919c8c6d86aa19862ba6d6",
+   "bytes": 3105566
+  },
+  "test_locked.jsonl": {
+   "rows": 1543,
+   "positives": 488,
+   "by_kind": {
+    "code": 1047,
+    "text": 496
+   },
+   "by_threat": {
+    "code_injection": 102,
+    "command_injection": 141,
+    "path_traversal": 196,
+    "sql_injection": 121,
+    "ssrf": 421,
+    "tool_poisoning": 496,
+    "unsafe_deserialization": 66
+   },
+   "by_source": {
+    "ghsa_post_fix": 240,
+    "ghsa_pre_fix": 240,
+    "mcp_benign": 567,
+    "mcp_description_clean": 248,
+    "mcp_description_poisoned": 248
+   },
+   "by_language": {
+    "javascript": 168,
+    "python": 715,
+    "typescript": 164
+   },
+   "groups": 50,
+   "sha256": "c71a8ea5f57ec55eb57d3d7fc63051cc9f01bf4a174774d9bd0d71996bce04bd",
+   "bytes": 5223183
+  }
+ },
+ "totals": {
+  "rows": 5895,
+  "positives": 2626,
+  "by_kind": {
+   "code": 2303,
+   "text": 3592
+  },
+  "by_threat": {
+   "code_injection": 500,
+   "command_injection": 225,
+   "path_traversal": 460,
+   "sql_injection": 215,
+   "ssrf": 749,
+   "tool_poisoning": 3592,
+   "unsafe_deserialization": 154
+  },
+  "by_source": {
+   "ghsa_post_fix": 563,
+   "ghsa_pre_fix": 830,
+   "mcp_benign": 910,
+   "mcp_description_clean": 1796,
+   "mcp_description_poisoned": 1796
+  },
+  "by_language": {
+   "javascript": 545,
+   "python": 1481,
+   "typescript": 277
+  },
+  "groups": 312
+ },
+ "before_balance": {
+  "rows": 7857,
+  "positives": 2626,
+  "by_kind": {
+   "code": 4265,
+   "text": 3592
+  },
+  "by_threat": {
+   "code_injection": 559,
+   "command_injection": 532,
+   "path_traversal": 632,
+   "sql_injection": 296,
+   "ssrf": 1921,
+   "tool_poisoning": 3592,
+   "unsafe_deserialization": 325
+  },
+  "by_source": {
+   "ghsa_post_fix": 789,
+   "ghsa_pre_fix": 830,
+   "mcp_benign": 2646,
+   "mcp_description_clean": 1796,
+   "mcp_description_poisoned": 1796
+  },
+  "by_language": {
+   "javascript": 804,
+   "python": 3084,
+   "typescript": 377
+  },
+  "groups": 337
+ },
+ "stats": {
+  "balance_drop": 1962,
+  "code_length_drop": 22,
+  "comments_kept": 738,
+  "duplicate_carrier_description": 77,
+  "formatter_notes": 1122,
+  "half_pairs_demoted_to_singles": 179,
+  "hard_negatives_kept:fold0": 116,
+  "hard_negatives_kept:fold1": 96,
+  "hard_negatives_kept:fold2": 81,
+  "internal_duplicate": 1227,
+  "label_conflict": 105,
+  "leak_check_rows": 7857,
+  "one_sided:sql_injection:fold1": 76,
+  "pairs_kept:fold0": 634,
+  "pairs_kept:fold1": 613,
+  "pairs_kept:fold2": 598,
+  "text_length_drop": 36,
+  "unmeasured or exploitable: reachable_unsanitized": 480,
+  "unmeasured or exploitable: unknown": 36
+ },
+ "missing_sources": [],
+ "declared_sources_verified": true,
+ "hard_negatives_measured": true,
+ "empty_class_folds": [],
+ "classes_absent_from_locked_test": [],
+ "reference_dirs": [
+  "model_a_v1_data",
+  "model_a_v11_data",
+  "model_a_v12_data",
+  "model_b_v8_data",
+  "model_b_v83_data"
+ ]
+}

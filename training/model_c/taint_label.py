@@ -244,10 +244,13 @@ def label_one(src, dst, args):
                     (NOT_REACHABLE, SANITIZED, EXPLOITABLE, UNKNOWN, ERROR)):
         print(f"  note: {k}: {stats[k]}")
     if stats[EXPLOITABLE]:
-        print(f"\n  {stats[EXPLOITABLE]} functions look genuinely exploitable and were excluded "
-              "rather than\n  labelled either way. That number is worth reporting on its own: it "
-              "is the share of\n  published MCP servers where the analyzers' claim appears to be "
-              "true.")
+        print(f"\n  {stats[EXPLOITABLE]} functions have tool input reaching the sink with no "
+              "sanitizer on the path,\n  and were excluded rather than labelled either way. That "
+              "is not a count of confirmed\n  vulnerabilities -- most are MEDIUM file-path and URL "
+              "sinks, which are ambiguous by\n  nature. What it establishes is only that nothing "
+              "here supports calling them false\n  positives, which is all that was needed. They "
+              "stay in the output with label null, as\n  the unlabelled triage set "
+              "RESULTS_model_c_v1.md should score the model against.")
 
 
 if __name__ == "__main__":

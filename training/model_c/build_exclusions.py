@@ -23,6 +23,7 @@ descriptions, so the index is safe to commit while the datasets themselves are n
 import argparse
 import hashlib
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -60,6 +61,67 @@ DECLARED_SOURCES = {
     # Explicitly left free for Model C by the brief: Model B uses neither.
     "available_to_model_c": ["CVEfixes (Zenodo, CC-BY-4.0)", "CrossVul"],
 }
+
+
+# Model C's own locked test, which is not part of Model A's or Model B's data and so would not
+# appear in the index otherwise. The plan builds C's locked test from the 17 real-demo servers and
+# the REVIEW scans of run7gpu; training must therefore not contain those repositories. Both files
+# live in this repository, so they are read by default rather than passed in -- an exclusion that
+# has to be remembered is one that gets forgotten.
+LOCKED_TEST_SOURCES = {
+    "real_demo": Path("src/mcpsecure/real_demo.json"),
+    "run7gpu": Path("eval/results/run7gpu.jsonl"),
+}
+
+
+def normalise_repo_url(value):
+    """'https://github.com/Owner/Name' -> 'owner/name'. The same rule overlap.py applies.
+
+    These files store `repo` as a full URL while the harvest stores `owner/name`, and comparing the
+    two spellings directly matches nothing -- which looks exactly like "no overlap" and is not."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    v = re.sub(r"^(https?://|git@)", "", value.strip())
+    v = re.sub(r"^github\.com[:/]", "", v)
+    v = re.sub(r"\.git$", "", v)
+    parts = [p for p in v.split("/") if p]
+    return (parts[0] + "/" + parts[1]).lower() if len(parts) >= 2 else None
+
+
+def read_locked_test(repo_root):
+    """(repos, commits, counts) for Model C's locked test."""
+    repos, commits, counts = set(), set(), {}
+    demo = repo_root / LOCKED_TEST_SOURCES["real_demo"]
+    if demo.exists():
+        servers = json.loads(demo.read_text(encoding="utf-8")).get("servers") or []
+        for s in servers:
+            r = normalise_repo_url(s.get("repo"))
+            if r:
+                repos.add(r)
+            if isinstance(s.get("commit"), str) and len(s["commit"]) == 40:
+                commits.add(s["commit"].lower())
+        counts["real_demo_servers"] = len(servers)
+
+    run7 = repo_root / LOCKED_TEST_SOURCES["run7gpu"]
+    if run7.exists():
+        review = 0
+        for line in run7.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            verdict = row.get("verdict") or (row.get("effective") or {}).get("verdict")
+            if verdict == "REVIEW":
+                review += 1
+            r = normalise_repo_url(row.get("repo"))
+            if r:
+                repos.add(r)
+            if isinstance(row.get("commit"), str) and len(row["commit"]) == 40:
+                commits.add(row["commit"].lower())
+        counts["run7gpu_review_scans"] = review
+    return repos, commits, counts
 
 
 def read_jsonl_dir(root):
@@ -154,6 +216,8 @@ def main():
             if r.get("language"):
                 b_langs[r["language"]] += 1
 
+    locked_repos, locked_commits, locked_counts = read_locked_test(Path(__file__).resolve().parents[2])
+
     index = {
         "note": ("Keys Model C's dataset must not reuse. Produced by build_exclusions.py from "
                  "Model A v1 + v1.1 and Model B v8.2. Keys only -- no code, no descriptions."),
@@ -170,7 +234,14 @@ def main():
             "b_repos": len(b_repos), "b_ghsa": len(b_ghsa),
             "b_code_sha256": len(b_sha), "b_commits": len(b_commits),
             "b_mcp_hardneg_repos": len(b_hardneg_repos),
+            "c_locked_test_repos": len(locked_repos),
+            "c_locked_test_commits": len(locked_commits),
+            **locked_counts,
         },
+        # Model C's own locked test: the 17 real-demo servers and run7gpu's REVIEW scans. Not part
+        # of A's or B's data, so nothing else in this index would bar them from training.
+        "c_locked_test_repos": sorted(locked_repos),
+        "c_locked_test_commits": sorted(locked_commits),
         "b_sources": dict(b_sources.most_common()),
         "b_mcp_hardneg_repos": sorted(b_hardneg_repos),
         # Rule 3: text from any of these generators is barred, whatever its source.
@@ -230,6 +301,8 @@ def main():
     print(f"  {len(b_sha):>6} code hashes")
     print(f"  text from generators: {', '.join(sorted(a_generators)) or '(none found)'}")
     print(f"  {len(b_hardneg_repos):>6} MCP hard-negative repos from Model B v8.3")
+    print(f"  {len(locked_repos):>6} repos in Model C's own locked test "
+          f"({', '.join(f'{k}={v}' for k, v in sorted(locked_counts.items()))})")
     print(f"\ndeclared_sources.verified = {index['declared_sources']['verified']}")
     print("  " + index["declared_sources"]["why"])
 

@@ -230,8 +230,14 @@ def check(candidates, index, exclusions=None):
     """
     violations = []
     ex = exclusions or {}
-    bad_repos = {normalise_repo(r) for r in (ex.get("a_repos", []) + ex.get("b_repos", []))}
+    # Model C's own locked test counts too. Its 68 repositories -- the 17 real-demo servers and the
+    # repositories behind run7gpu's REVIEW scans -- belong to neither A's nor B's data, so nothing
+    # else in the index would bar them, and a row from one of them in training is a plain train/test
+    # leak in C's own evaluation.
+    bad_repos = {normalise_repo(r) for r in (ex.get("a_repos", []) + ex.get("b_repos", [])
+                                             + ex.get("c_locked_test_repos", []))}
     bad_repos.discard(None)
+    bad_commits = {c.lower() for c in ex.get("c_locked_test_commits", []) if isinstance(c, str)}
     bad_ghsa = set(ex.get("b_ghsa", []))
 
     for i, row in enumerate(candidates):
@@ -251,6 +257,9 @@ def check(candidates, index, exclusions=None):
         commit = row_commit(row)
         if commit and commit in index.commits:
             violations.append((rid, "commit", commit[:12], index.commits[commit][1]))
+            continue
+        if commit and commit in bad_commits:
+            violations.append((rid, "commit", commit[:12], "model-c locked test"))
             continue
 
         text = row_text(row)
