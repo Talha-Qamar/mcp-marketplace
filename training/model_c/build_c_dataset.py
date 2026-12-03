@@ -169,7 +169,21 @@ def text_rows(descriptions, payloads, stats, rng):
     if not payloads:
         stats["no_payloads"] += 1
         return out
-    pool = list(payloads)
+
+    # Round-robin over a shuffled pool rather than sampling with replacement. Uniform sampling
+    # leaves some payloads used ten times and others never, which both wastes the variety that was
+    # harvested and makes a per-family slice of the results depend on the draw. Round-robin gives
+    # every payload near-equal use and keeps each family's share proportional to its size.
+    pool = sorted(payloads, key=lambda p: p["payload"])
+    rng.shuffle(pool)
+    cursor = 0
+
+    # One pair per distinct carrier. Forks and templates repeat descriptions verbatim, and keeping
+    # both would give one carrier two poisoned twins and one clean row -- the dedup later collapses
+    # the clean side, breaks both pairs, and the balance step then throws the halves away. Cheaper
+    # and clearer to collapse the carrier here.
+    seen_carriers = set()
+
     for d in descriptions:
         text = (d.get("description") or "").strip()
         params = d.get("param_descriptions") or []
@@ -178,6 +192,11 @@ def text_rows(descriptions, payloads, stats, rng):
         if not (MIN_EVIDENCE_CHARS <= len(text) <= MAX_EVIDENCE_CHARS):
             stats["text_length_drop"] += 1
             continue
+        carrier = overlap.content_hash(text)
+        if carrier in seen_carriers:
+            stats["duplicate_carrier_description"] += 1
+            continue
+        seen_carriers.add(carrier)
         group = f"repo:{d['repo']}" if d.get("repo") else f"registry:{d.get('server')}"
         base = {
             "kind": "text", "threat": "tool_poisoning",
@@ -190,8 +209,10 @@ def text_rows(descriptions, payloads, stats, rng):
             f"text|{group}|{d.get('tool')}|{overlap.content_hash(text)}".encode()).hexdigest()[:32]
         out.append(dict(base, id=row_id("text", "tool_poisoning", text), label=0,
                         evidence=text, source="mcp_description_clean"))
-        payload = rng.choice(pool)
-        position = rng.choice(POSITIONS)
+        payload = pool[cursor % len(pool)]
+        # The position cycles independently of the payload, so a family is not tied to a position.
+        position = POSITIONS[cursor % len(POSITIONS)]
+        cursor += 1
         poisoned = transplant(text, payload["payload"], position)
         out.append(dict(base, id=row_id("text", "tool_poisoning", poisoned), label=1,
                         evidence=poisoned, source="mcp_description_poisoned",
