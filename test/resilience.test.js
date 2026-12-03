@@ -1,7 +1,8 @@
 /**
  * Resilience: concurrent submissions, a crash mid-scan, and determinism on a
  * real repository at a pinned commit. Boots real servers on temp databases;
- * skipped without the Model B venv (and the git case without network).
+ * the submission cases are skipped unless Model A and Model B are installed; the determinism case needs
+ * Model B (and network).
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,7 +12,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const HAVE_MODEL_B = fs.existsSync(path.join(ROOT, 'model_b_service', '.venv', 'bin', 'python'));
+const { HAVE_MODEL_B, SKIP_WITHOUT_MODELS } = require('./model_services');
 
 function boot(dir, port) {
   const env = { ...process.env, PORT: String(port), MCS_DB_PATH: path.join(dir, 'r.db'), SESSION_SECRET: 'r', MCS_SEED_FIXTURES: '1' };
@@ -47,7 +48,7 @@ async function settle(call, ids) {
   throw new Error('submissions did not settle');
 }
 
-test('six concurrent submissions are all processed, serially, with correct verdicts', { skip: !HAVE_MODEL_B && 'no Model B venv', timeout: 900000 }, async () => {
+test('six concurrent submissions are all processed, serially, with correct verdicts', { skip: SKIP_WITHOUT_MODELS, timeout: 900000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcs-res-'));
   const port = 4100 + Math.floor(Math.random() * 50);
   const srv = boot(dir, port);
@@ -70,7 +71,7 @@ test('six concurrent submissions are all processed, serially, with correct verdi
   }
 });
 
-test('a submission interrupted by a crash is re-queued and completed on restart', { skip: !HAVE_MODEL_B && 'no Model B venv', timeout: 900000 }, async () => {
+test('a submission interrupted by a crash is re-queued and completed on restart', { skip: SKIP_WITHOUT_MODELS, timeout: 900000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcs-res-'));
   const port = 4200 + Math.floor(Math.random() * 50);
   let srv = boot(dir, port);
