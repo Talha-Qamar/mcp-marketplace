@@ -46,7 +46,8 @@ test('FAIL preset: rejected and never listed', async ({ page }) => {
   const panel = await publishPreset(page, 'fail', name);
   await expect(panel).toContainText('Rejected');
   // side-by-side code view: the flagged sink lines are red, the rest green
-  await expect(panel.locator('.mcs-codeview .mcs-cv-row.mcs-cv-flag').first()).toContainText('os.system');
+  // with Model A on, the poisoned @mcp.tool() description is flagged too, so look for the sink line itself
+  await expect(panel.locator('.mcs-codeview .mcs-cv-row.mcs-cv-flag', { hasText: 'os.system' }).first()).toBeVisible();
   await expect(panel.locator('.mcs-codeview .mcs-cv-row.mcs-cv-plain').first()).toBeVisible();
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   const catalog = await (await page.request.get('/api/servers?limit=200&sort=newest')).json();
