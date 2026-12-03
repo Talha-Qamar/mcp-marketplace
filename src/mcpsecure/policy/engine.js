@@ -190,7 +190,7 @@ const RULE_TYPES = {
       }
     }
     if (capped.length === 0) return null;
-    return { verdict: null, message: `${capped.length} ${rule.slot} finding(s) capped: no corroborating ${rule.corroborating_slot} flow`, finding_ids: capped };
+    return { verdict: null, message: `${capped.length} ${rule.slot} finding(s) capped: no corroborating ${(rule.corroborating_slots || [rule.corroborating_slot]).join(' or ')} finding`, finding_ids: capped };
   },
 
   /**

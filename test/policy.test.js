@@ -248,3 +248,11 @@ test('v8: an indicator_rule finding next to a fail-level poison finding FAILs (i
   assert.equal(d.verdict, 'FAIL');
   assert.deepEqual(reason(d, 'model_a_poison_fail').finding_ids, ['p1']);
 });
+
+test('a capped finding names the analyzers that could have corroborated it (no "undefined")', () => {
+  const s = clean();
+  s[1] = slot('model_b', 'code', 'ok', [finding('b1', 'sql_injection', 0.9, 'high')]);
+  const r = decide(s, bundle(), ruleset).reasons.find(x => x.rule === 'model_b_requires_corroboration');
+  assert.match(r.message, /no corroborating ast_taint or ts_taint finding/);
+  assert.doesNotMatch(r.message, /undefined/);
+});
