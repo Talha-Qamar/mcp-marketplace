@@ -167,3 +167,84 @@ test('v6: SQL injection in a tool handler still needs AST corroboration (databas
   assert.equal(d.verdict, 'REVIEW');
   assert.equal(d.effective_findings[0].effective_score, 0.55);
 });
+
+// ── policy-v8: text-threat rules (FINAL1_TEAM_PLAN §3.2 step 5) ─────────────
+// A tool-description finding: no file or line, tied to a tool.
+const textFinding = (id, threat, score, severity, source) => ({
+  finding_id: id, threat, score, severity, summary: id,
+  location: { file: null, line: null, function: null, tool_id: 'tool:t' },
+  ...(source ? { details: { source } } : {}),
+});
+const withText = (findings, extra = {}) => {
+  const s = clean();
+  s[2] = { ...slot('model_a', 'text', 'ok', findings), ...extra };
+  return s;
+};
+const reason = (d, id) => d.reasons.find(r => r.rule === id);
+
+test('v8: the policy version is policy-v8', () => {
+  assert.equal(ruleset.policyVersion, 'policy-v8');
+});
+
+test('v8: a Model A tool-poisoning score at or above the fail threshold FAILs', () => {
+  const d = decide(withText([textFinding('p1', 'tool_poisoning', 0.9, 'high')]), bundle(), ruleset);
+  assert.equal(d.verdict, 'FAIL');
+  assert.deepEqual(reason(d, 'model_a_poison_fail').finding_ids, ['p1']);
+});
+
+test('v8: Model A tool poisoning below the fail threshold is REVIEW, not FAIL', () => {
+  const d = decide(withText([textFinding('p1', 'tool_poisoning', 0.6, 'medium')]), bundle(), ruleset);
+  assert.equal(d.verdict, 'REVIEW');
+  assert.equal(reason(d, 'model_a_poison_fail'), undefined);
+});
+
+test('v8: the poison FAIL rule is for the trained model, not the regex stand-in in its slot', () => {
+  const d = decide(withText([textFinding('p1', 'tool_poisoning', 0.8, 'high')], { fallbackUsed: true }), bundle(), ruleset);
+  assert.equal(reason(d, 'model_a_poison_fail'), undefined);
+});
+
+test('v8: preference manipulation alone is at most REVIEW, even at a fail-level score', () => {
+  const d = decide(withText([textFinding('m1', 'preference_manipulation', 0.95, 'high')]), bundle(), ruleset);
+  assert.equal(d.verdict, 'REVIEW');
+  assert.equal(d.effective_findings[0].effective_score, 0.74);
+  assert.deepEqual(reason(d, 'pma_at_most_review').finding_ids, ['m1']);
+});
+
+test('v8: preference manipulation below the review threshold stays evidence (PASS)', () => {
+  const d = decide(withText([textFinding('m1', 'preference_manipulation', 0.3, 'low')]), bundle(), ruleset);
+  assert.equal(d.verdict, 'PASS');
+});
+
+test('v8: preference manipulation next to a fail-level poison finding still FAILs (the poison decides)', () => {
+  const d = decide(withText([
+    textFinding('m1', 'preference_manipulation', 0.74, 'medium'),
+    textFinding('p1', 'tool_poisoning', 0.97, 'high'),
+  ]), bundle(), ruleset);
+  assert.equal(d.verdict, 'FAIL');
+});
+
+test('v8: an indicator_rule finding alone is exactly REVIEW, whatever score it carries', () => {
+  for (const [score, severity] of [[0.4, 'medium'], [0.95, 'high'], [0.1, 'low']]) {
+    const d = decide(withText([textFinding('i1', 'tool_poisoning', score, severity, 'indicator_rule')]), bundle(), ruleset);
+    assert.equal(d.verdict, 'REVIEW', `score ${score}`);
+    assert.equal(reason(d, 'model_a_poison_fail'), undefined, `score ${score}: the safety net must never FAIL`);
+  }
+});
+
+test('v8: a metadata_mismatch finding alone is exactly REVIEW', () => {
+  for (const score of [0.55, 0.9, 0.1]) {
+    const s = clean();
+    s.push(slot('desc_capability', 'metadata', 'ok', [textFinding('d1', 'metadata_mismatch', score, 'medium')], false));
+    const d = decide(s, bundle(), ruleset);
+    assert.equal(d.verdict, 'REVIEW', `score ${score}`);
+  }
+});
+
+test('v8: an indicator_rule finding next to a fail-level poison finding FAILs (it is not alone)', () => {
+  const d = decide(withText([
+    textFinding('i1', 'tool_poisoning', 0.4, 'medium', 'indicator_rule'),
+    textFinding('p1', 'tool_poisoning', 0.99, 'high'),
+  ]), bundle(), ruleset);
+  assert.equal(d.verdict, 'FAIL');
+  assert.deepEqual(reason(d, 'model_a_poison_fail').finding_ids, ['p1']);
+});

@@ -56,6 +56,11 @@ function onToolPath(finding, bundle, kinds) {
   return null;
 }
 
+/** Where a finding came from inside its analyzer, e.g. Model A's "indicator_rule" safety net. */
+function sourceOf(finding) {
+  return (finding && finding.details && finding.details.source) || null;
+}
+
 function bySlot(slotResults) {
   const m = new Map();
   for (const s of slotResults) m.set(s.slot, s);
@@ -123,7 +128,16 @@ const RULE_TYPES = {
   },
 
   hard_fail(rule, ctx) {
-    const hits = findingsOf(ctx.byId.get(rule.slot)).filter(f => rule.severities.includes(f.severity));
+    // Optional filters (v8): threats, a minimum raw score ("fail"/"review" =
+    // that ruleset threshold), details.source values to ignore, and
+    // models_only (not when a built-in fallback runs in the slot).
+    const s = ctx.byId.get(rule.slot);
+    if (rule.models_only && s && s.fallbackUsed) return null;
+    const min = typeof rule.min_score === 'string' ? ctx.ruleset.thresholds[rule.min_score] : (rule.min_score ?? 0);
+    const hits = findingsOf(s).filter(f => rule.severities.includes(f.severity)
+      && (!rule.threats || rule.threats.includes(f.threat))
+      && f.score >= min
+      && !(rule.exclude_sources || []).includes(sourceOf(f)));
     if (hits.length === 0) return null;
     return {
       verdict: 'FAIL',
@@ -177,6 +191,35 @@ const RULE_TYPES = {
     }
     if (capped.length === 0) return null;
     return { verdict: null, message: `${capped.length} ${rule.slot} finding(s) capped: no corroborating ${rule.corroborating_slot} flow`, finding_ids: capped };
+  },
+
+  /**
+   * v8: bound the verdict a matching finding can reach on its own.
+   * max_verdict "REVIEW" → effective score at most just below the fail threshold;
+   * min_verdict "REVIEW" → effective score at least the review threshold.
+   * Matches on `threats` and/or `sources` (details.source); both given = both must match.
+   */
+  clamp_findings(rule, ctx) {
+    const { fail, review } = ctx.ruleset.thresholds;
+    const cap = rule.max_verdict === 'REVIEW' ? Math.round((fail - 0.01) * 100) / 100 : null;
+    const floor = rule.min_verdict === 'REVIEW' ? review : null;
+    const changed = [];
+    for (const eff of ctx.effective) {
+      if (rule.slots && !rule.slots.includes(eff.slot)) continue;
+      if (rule.threats && !rule.threats.includes(eff.threat)) continue;
+      if (rule.sources && !rule.sources.includes(sourceOf(eff.finding))) continue;
+      let v = eff.effective_score;
+      if (cap !== null && v > cap) v = cap;
+      if (floor !== null && v < floor) v = floor;
+      if (v !== eff.effective_score) {
+        eff.effective_score = v;
+        eff.rule = rule.id;
+        changed.push(eff.finding_id);
+      }
+    }
+    if (changed.length === 0) return null;
+    const bound = [rule.min_verdict && `at least ${rule.min_verdict}`, rule.max_verdict && `at most ${rule.max_verdict}`].filter(Boolean).join(' and ');
+    return { verdict: null, message: `${changed.length} finding(s) held to ${bound} on their own`, finding_ids: changed };
   },
 
   threshold(rule, ctx) {

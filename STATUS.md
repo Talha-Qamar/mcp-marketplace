@@ -15,7 +15,10 @@ Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
 
 ## Notes
 
-- Policy version: `policy-v7`.
+- Policy version: `policy-v8` (v8 adds the text-threat rules: Model A poison ≥ fail → FAIL; PMA alone ≤ REVIEW;
+  `indicator_rule` / `metadata_mismatch` alone = REVIEW).
+- Model C slot is wired on :8704 (`config/analyzers.json`). Until `model_c_service/` lands, `MCS_MODEL_C_STUB=1`
+  runs `scripts/model_c_stub.py` (fixed answers, integration and tests only).
 - `training/model_a/` is copied from the local Model A notes (`model_a_scripts/` + reports); the data
   itself is on Kaggle (`muhammadtalhaqamar/model-a-v1-data`).
 - Model B's local `dataset_v8/` build scripts are not on this machine. The training kernel is in
