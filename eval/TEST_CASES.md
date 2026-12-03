@@ -30,7 +30,7 @@ pending (Mustafa). Each result says which analyzers it ran with.
 | Conformance :8704 (Model C stub) | `npm run conformance -- --url http://127.0.0.1:8704` | **pass** (33 checks) |
 | Conformance :8703 (Model A), :8765 (Model B) | same | **not run**: service not installed here (§1.6) |
 | Adversarial | `npm run eval:adversarial` | 20 of 32 as expected. All 12 misses are the same fail-closed REVIEW, `required_analyzer_unavailable` (Model A and B down). None is a wrong PASS or FAIL. Re-run in §1.6 |
-| Browser (E2E) | `npm run test:e2e` (run against the installed Google Chrome; Playwright's own Chromium 1248 is not downloaded) | 16 tests: **11 pass, 3 fail, 2 skipped** (live testbed, needs network). Failures: I-20 to I-22 |
+| Browser (E2E) | `npm run test:e2e` (run against the installed Google Chrome; Playwright's own Chromium 1248 is not downloaded) | 16 tests: **11 pass, 3 fail, 2 skipped** (live testbed, needs network). Failures: I-20 to I-22. With Model B installed: see I-31 (14 pass, 3 skipped) |
 
 ### 1.1b Run of 2026-12-03 with Model B installed (same Mac)
 
@@ -51,6 +51,7 @@ pinned commit cached once. Model A is still not installed (weights need Kaggle).
 |---|---|---|---|---|---|---|
 | I-29 | test gating (failure) | Model B installed, Model A missing; `api.test.js`, `resilience.test.js` | the tests that expect demo verdicts skip, naming what is missing | they ran and failed (REVIEW instead of PASS; "submissions did not settle") | fail → **fixed** | gates checked only for Model B. `test/model_services.js` now checks both required models (commit `49aeed6`) |
 | I-30 | test gating (edge) | Model A turned off (`MCS_ENABLE_MODEL_A=0`); `pipeline.test.js` demo verdicts | skip: `db-helper`'s expected REVIEW comes from Model A (PMA) | failed: `db-helper` PASS (the regex stand-in does not flag it) | fail → **fixed** | the test now skips when Model A is not the trained model. With Model A on, it runs as before |
+| I-31 | E2E with Model B (Model A off) | `npm run test:e2e`, 17 tests | all that can run here pass | first run 12 pass, 3 fail: the Model A card case (Model A off), the Model C card case (browser 404 for `/favicon.ico`), the watcher case (clicked the first table row, which depends on test order) | fail → **fixed**: **14 pass, 3 skipped** (2 live testbed need network, 1 needs Model A) | the server answers `/favicon.ico` with 204; the watcher test picks the Weather Tools row by name; the Model A card case skips when Model A is off |
 
 ### 1.2 Integration cases (automated)
 
