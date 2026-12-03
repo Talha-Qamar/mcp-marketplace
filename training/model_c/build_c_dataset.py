@@ -40,6 +40,22 @@ import textprep  # noqa: E402
 SEED = 20261203
 N_FOLDS = 3
 TEST_GROUP_SHARE = 0.15       # of groups, not of rows: a big repo must not drag the test with it
+
+# The share of each class's negative budget reserved for hard negatives -- real MCP functions that
+# look dangerous and are not -- before any post-fix negative is used.
+#
+# Without this the dataset loses them entirely. Advisory rows come in pairs, so every one of their
+# positives already has a negative; hard negatives are unpaired. Trimming the two sides to the same
+# length then compares "positives with no pair" (none) against "negatives with no pair" (all the
+# hard negatives) and keeps the smaller, which is zero. Measured on a stand-in of the real shape:
+# 40 pairs plus 200 hard negatives kept all 40 pairs and **none** of the 200.
+#
+# That is the one outcome the dataset cannot afford. A set of advisory pairs alone teaches "fixed or
+# not", and Mid-1 measured what that misses: 15 of 23 popular benign servers landing in REVIEW on a
+# function that merely looks like a sink. Half is a deliberate floor, not a tuned value -- enough
+# that the operational signal is always present, while leaving room for the pairs the bias check
+# needs. Whichever kind runs short, the other fills the gap, so 1:1 still holds.
+HARD_NEGATIVE_SHARE = 0.5
 MIN_EVIDENCE_CHARS = 40
 MAX_EVIDENCE_CHARS = 20_000
 
@@ -356,43 +372,80 @@ def balance(rows, rng, stats):
             if r["fold"] == fold:
                 by_class[r["threat"]].append(r)
         for threat, class_rows in sorted(by_class.items()):
-            by_pair = defaultdict(list)
-            singles = []
-            for r in class_rows:
-                if r.get("pair_id"):
-                    by_pair[r["pair_id"]].append(r)
-                else:
-                    singles.append(r)
-            paired, broken = [], []
-            for members in by_pair.values():
-                if {m["label"] for m in members} == {0, 1}:
-                    paired.extend(members)
-                else:
-                    # A pair whose other half was dropped earlier (length, dedup, overlap) is no
-                    # longer a pair; it goes in with the singles rather than being kept for free.
-                    broken.extend(members)
-            singles += broken
-            stats[f"pairs_kept:fold{fold}"] += len(paired) // 2
-            if broken:
-                stats["half_pairs_demoted_to_singles"] += len(broken)
-
-            sides = {0: [r for r in singles if r["label"] == 0],
-                     1: [r for r in singles if r["label"] == 1]}
-            n = min(len(sides[0]), len(sides[1]))
-            if not paired and n == 0:
-                # One-sided class with no pairs: keep it rather than delete the class from the
-                # fold, and say so.
-                stats[f"one_sided:{threat}:fold{fold}"] += len(singles)
-                kept.extend(singles)
-                continue
-            kept.extend(paired)
-            for label in (0, 1):
-                side = sorted(sides[label], key=lambda r: r["id"])
-                rng.shuffle(side)
-                if len(side) - n:
-                    stats["balance_drop"] += len(side) - n
-                kept.extend(side[:n])
+            kept.extend(_balance_class(class_rows, threat, fold, rng, stats))
     return kept
+
+
+def _pick(items, n, rng, key=None):
+    """`n` items, chosen the same way on every run: sorted, then shuffled under the seed."""
+    pool = sorted(items, key=key or (lambda r: r["id"]))
+    rng.shuffle(pool)
+    return pool[:n]
+
+
+def _balance_class(class_rows, threat, fold, rng, stats):
+    """One threat class in one training fold, balanced about 1:1 with a deliberate negative mix."""
+    pairs, loose = defaultdict(list), []
+    for r in class_rows:
+        if r.get("pair_id"):
+            pairs[r["pair_id"]].append(r)
+        else:
+            loose.append(r)
+    complete, broken = {}, []
+    for pid, members in pairs.items():
+        if {m["label"] for m in members} == {0, 1} and len(members) == 2:
+            complete[pid] = members
+        else:
+            # A pair whose other half was dropped earlier (length, dedup, overlap) is no longer a
+            # pair; it joins the loose rows rather than being kept for free.
+            broken.extend(members)
+    if broken:
+        stats["half_pairs_demoted_to_singles"] += len(broken)
+    loose += broken
+
+    positives = [m for members in complete.values() for m in members if m["label"] == 1]
+    positives += [r for r in loose if r["label"] == 1]
+    paired_negatives = {pid: next(m for m in members if m["label"] == 0)
+                        for pid, members in complete.items()}
+    other_negatives = [r for r in loose if r["label"] == 0]
+    total_negatives = len(paired_negatives) + len(other_negatives)
+
+    if not positives or not total_negatives:
+        # One-sided class: keep it rather than delete the class from the fold, and say so. Either
+        # side can be the empty one -- a class can arrive as advisory positives with no benign
+        # counterpart just as easily as the reverse.
+        stats[f"one_sided:{threat}:fold{fold}"] += len(class_rows)
+        return list(class_rows)
+
+    # 1:1 means the smaller side sets the size. Keeping every positive regardless would leave a
+    # class with scarce negatives lopsided, which is the thing balancing exists to prevent.
+    k = min(len(positives), total_negatives)
+    want_other = min(len(other_negatives), round(k * HARD_NEGATIVE_SHARE))
+    want_paired = min(len(paired_negatives), k - want_other)
+    # Whichever kind runs short, the other fills the gap, so the class still reaches 1:1.
+    want_other = min(len(other_negatives), k - want_paired)
+
+    chosen_pair_ids = _pick(sorted(paired_negatives), want_paired, rng, key=str)
+    chosen_negatives = [paired_negatives[pid] for pid in chosen_pair_ids]
+    chosen_negatives += _pick(other_negatives, want_other, rng)
+
+    # Positives are taken from the chosen pairs first, so a negative admitted from a pair always
+    # arrives with its own positive -- which is what the pairwise bias check needs. Any shortfall
+    # is filled from the remaining positives.
+    chosen_positives = [next(m for m in complete[pid] if m["label"] == 1)
+                        for pid in chosen_pair_ids]
+    if len(chosen_positives) < k:
+        used = set(chosen_pair_ids)
+        rest = [p for p in positives if p.get("pair_id") not in used]
+        chosen_positives += _pick(rest, k - len(chosen_positives), rng)
+
+    dropped = (len(positives) - len(chosen_positives)) + (total_negatives - len(chosen_negatives))
+    if dropped:
+        stats["balance_drop"] += dropped
+    stats[f"pairs_kept:fold{fold}"] += want_paired
+    stats[f"hard_negatives_kept:fold{fold}"] += want_other
+
+    return chosen_positives + chosen_negatives
 
 
 # ------------------------------------------------------------------------- output

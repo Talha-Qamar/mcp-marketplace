@@ -125,7 +125,7 @@ class TestPairsSurviveBalancing(unittest.TestCase):
         return [dict(row(f"repo:o/p{n}", threat, 1), pair_id=pid, fold=fold),
                 dict(row(f"repo:o/p{n}", threat, 0), pair_id=pid, fold=fold)]
 
-    def test_every_complete_pair_survives(self):
+    def test_every_pair_survives_when_there_is_nothing_to_trim(self):
         rows = [r for i in range(15) for r in self.pair(i)]
         kept = bcd.balance(rows, random.Random(10), Counter())
         by_pair = defaultdict(set)
@@ -135,17 +135,31 @@ class TestPairsSurviveBalancing(unittest.TestCase):
         for pid, labels in by_pair.items():
             self.assertEqual(labels, {0, 1}, pid)
 
-    def test_pairs_plus_surplus_singles_still_comes_out_balanced(self):
+    def test_a_kept_paired_negative_keeps_its_own_positive(self):
+        # The pairwise bias check needs both halves of the same function, so a negative admitted
+        # from a pair must be the partner of a positive that was also kept -- not any negative.
+        rows = [r for i in range(12) for r in self.pair(i)]
+        rows += [dict(row(f"repo:o/n{i}", "ssrf", 0, kind="code"), fold=0, source="mcp_benign")
+                 for i in range(40)]
+        kept = bcd.balance(rows, random.Random(16), Counter())
+        positives = {r["pair_id"] for r in kept if r["label"] == 1 and r.get("pair_id")}
+        negatives = {r["pair_id"] for r in kept if r["label"] == 0 and r.get("pair_id")}
+        self.assertTrue(negatives)
+        self.assertTrue(negatives <= positives, negatives - positives)
+
+    def test_pairs_plus_surplus_hard_negatives_comes_out_balanced_and_mixed(self):
         rows = [r for i in range(10) for r in self.pair(i)]
-        # 20 extra negatives with no partner: the trim has to fall on these.
-        rows += [dict(row(f"repo:o/n{i}", "ssrf", 0), fold=0) for i in range(20)]
+        # 20 unpaired hard negatives. The old rule compared unpaired positives (none) against
+        # these and kept the smaller count -- zero. See TestHardNegativesSurvive.
+        rows += [dict(row(f"repo:o/n{i}", "ssrf", 0, kind="code"), fold=0, source="mcp_benign")
+                 for i in range(20)]
         stats = Counter()
         kept = bcd.balance(rows, random.Random(11), stats)
         counts = Counter(r["label"] for r in kept)
         self.assertEqual(counts[0], counts[1])
-        self.assertEqual(stats["balance_drop"], 20)
-        # ...and no pair was touched to achieve it.
-        self.assertEqual(sum(1 for r in kept if r.get("pair_id")), 20)
+        self.assertEqual(counts[1], 10)
+        self.assertEqual(stats["hard_negatives_kept:fold0"], 5)
+        self.assertEqual(stats["pairs_kept:fold0"], 5)
 
     def test_a_half_pair_is_treated_as_a_single_not_kept_for_free(self):
         stats = Counter()
@@ -182,6 +196,88 @@ class TestPairsSurviveBalancing(unittest.TestCase):
             folds[r["pair_id"]].add(r["fold"])
         for pid, where in folds.items():
             self.assertEqual(len(where), 1, f"{pid} split across {where}")
+
+
+class TestHardNegativesSurvive(unittest.TestCase):
+    """The shape the real data actually has, and the bug it exposed.
+
+    Advisory rows arrive in pairs, so every one of their positives already has a negative. Hard
+    negatives -- real MCP functions that look dangerous and are not -- arrive unpaired. Trimming the
+    two sides to equal length compared unpaired positives (none) against unpaired negatives (all the
+    hard negatives) and kept the smaller: **zero**. The dataset would have been advisory pairs only,
+    which teaches "fixed or not" and misses exactly what Mid-1 measured -- 15 of 23 popular benign
+    servers landing in REVIEW on a function that merely looks like a sink.
+
+    Nothing raised. The build would have succeeded, the folds would have been balanced, and the most
+    valuable source would simply have been absent.
+    """
+
+    def shape(self, n_pairs, n_hard, threat="ssrf"):
+        rows = []
+        for i in range(n_pairs):
+            pid = f"pair{i}"
+            rows.append(dict(row(f"repo:adv/p{i}", threat, 1), pair_id=pid, fold=0,
+                             source="ghsa_pre_fix"))
+            rows.append(dict(row(f"repo:adv/p{i}", threat, 0), pair_id=pid, fold=0,
+                             source="ghsa_post_fix"))
+        for i in range(n_hard):
+            rows.append(dict(row(f"repo:mcp/h{i}", threat, 0), fold=0, source="mcp_benign"))
+        return rows
+
+    def kept_by_source(self, n_pairs, n_hard, seed=20):
+        stats = Counter()
+        kept = bcd.balance(self.shape(n_pairs, n_hard), random.Random(seed), stats)
+        return Counter(r["source"] for r in kept), Counter(r["label"] for r in kept), stats
+
+    def test_hard_negatives_are_not_all_discarded(self):
+        by_source, _, _ = self.kept_by_source(40, 200)
+        self.assertGreater(by_source["mcp_benign"], 0)
+
+    def test_the_negative_half_is_a_deliberate_mix(self):
+        by_source, by_label, stats = self.kept_by_source(40, 200)
+        self.assertEqual(by_label[0], by_label[1])
+        self.assertEqual(by_label[1], 40)
+        # Half the negative budget is reserved for hard negatives before any post-fix row is used.
+        self.assertEqual(by_source["mcp_benign"], 20)
+        self.assertEqual(by_source["ghsa_post_fix"], 20)
+        self.assertEqual(stats["hard_negatives_kept:fold0"], 20)
+        self.assertEqual(stats["pairs_kept:fold0"], 20)
+
+    def test_pairs_fill_the_gap_when_hard_negatives_run_short(self):
+        by_source, by_label, _ = self.kept_by_source(40, 10)
+        self.assertEqual(by_label[0], by_label[1])
+        self.assertEqual(by_source["mcp_benign"], 10)
+        self.assertEqual(by_source["ghsa_post_fix"], 30)
+
+    def test_hard_negatives_fill_the_gap_when_pairs_run_short(self):
+        rows = self.shape(0, 0)
+        rows += [dict(row(f"repo:adv/s{i}", "ssrf", 1), fold=0, source="ghsa_pre_fix")
+                 for i in range(30)]
+        rows += [dict(row(f"repo:mcp/h{i}", "ssrf", 0), fold=0, source="mcp_benign")
+                 for i in range(100)]
+        kept = bcd.balance(rows, random.Random(21), Counter())
+        by_label = Counter(r["label"] for r in kept)
+        self.assertEqual(by_label[1], 30)
+        self.assertEqual(by_label[0], 30)
+
+    def test_no_hard_negatives_at_all_still_balances(self):
+        by_source, by_label, _ = self.kept_by_source(40, 0)
+        self.assertEqual(by_label[0], by_label[1])
+        self.assertEqual(by_source["ghsa_post_fix"], 40)
+
+    def test_a_class_with_only_hard_negatives_is_kept_and_flagged(self):
+        stats = Counter()
+        kept = bcd.balance(self.shape(0, 50), random.Random(22), stats)
+        self.assertEqual(len(kept), 50)
+        self.assertEqual(stats["one_sided:ssrf:fold0"], 50)
+
+    def test_the_share_is_a_named_constant_not_a_literal(self):
+        self.assertEqual(bcd.HARD_NEGATIVE_SHARE, 0.5)
+
+    def test_the_selection_is_reproducible(self):
+        a = self.kept_by_source(40, 200, seed=7)[0]
+        b = self.kept_by_source(40, 200, seed=7)[0]
+        self.assertEqual(a, b)
 
 
 class TestDeduplicate(unittest.TestCase):

@@ -1,11 +1,11 @@
 # Test cases
 
 Owner: Muhammad (structure, integration and end-to-end rows). Model owners add their own sections.
-Run date for the Model C rows below: **2026-12-03**, 378 tests, all passing.
+Run date for the Model C rows below: **2026-12-04**, 430 tests, all passing.
 
 ```bash
 cd model_c_service  && python -m unittest discover -s tests    # 130 tests, the service
-cd training/model_c && python -m unittest discover -s tests    # 248 tests, data + training
+cd training/model_c && python -m unittest discover -s tests    # 300 tests, data + training
 node scripts/conformance.js --url http://127.0.0.1:8704        # contract conformance
 ```
 
@@ -320,3 +320,28 @@ written; see bugs 15–17.
 | 16 | `release.py` reads predictions **keyed by split** and pulls each id's `text` out of the dataset. `train_c.py` wrote a flat list and the dataset had no `text` field, so the parity fixture would have come out empty or stopped on a missing key — hours after a GPU run finished. | reading `release.py` instead of assuming the formats lined up | predictions keyed by split; the builder writes `text` into every row |
 | 17 | `train_c.py` wrote its own `parity/parity_cases.json` in a format nothing reads, while `parity_check.py` expects JSONL at `parity/<version>.jsonl` built by `release.py`. Two fixture formats, one of them dead. | the same read | the training script writes only `run_env.json`; `release.py` remains the single place a fixture is built |
 | 18 | `build_input` returns a dict including a `notes` list — the formatter reporting it could not do its job — and that was being ignored. A row whose evidence did not survive would have trained as headers only. | the dict/string crash in bug 15 | rows with a "no evidence" note are dropped and counted; a fourth gate stops the build if an analyzer hint reaches the input header |
+
+### C13. The negative mix (`build_c_dataset.py`, 9 tests)
+
+Written after reproducing a bug that produced no error at all. These assert on the shape the real
+data actually has: advisory rows paired, hard negatives unpaired.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C13.1 | 40 advisory pairs + 200 unpaired hard negatives | hard negatives **present** | 20 kept | ✅ |
+| C13.2 | the same | 1:1, with half the negative budget reserved for hard negatives | 40 pos / 20 post-fix + 20 benign | ✅ |
+| C13.3 | 40 pairs + only 10 hard negatives | pairs fill the gap; still 1:1 | 30 post-fix + 10 benign | ✅ |
+| C13.4 | 30 unpaired positives + 100 hard negatives | hard negatives fill the gap; still 1:1 | 30 / 30 | ✅ |
+| C13.5 | 40 pairs + no hard negatives | still 1:1 | 40 post-fix | ✅ |
+| C13.6 | a class with only hard negatives | kept whole and flagged `one_sided` | 50 kept, flagged | ✅ |
+| C13.7 | 10 positives + 2 negatives | the **smaller** side sets the size | 2 / 2 | ✅ |
+| C13.8 | 12 pairs + 40 hard negatives | every kept paired negative has its own positive | holds | ✅ |
+| C13.9 | the same input twice | identical selection | identical | ✅ |
+
+### Bugs found and fixed (continued)
+
+| # | bug | how it surfaced | fix |
+|---|---|---|---|
+| 19 | **Every hard negative would have been dropped.** Advisory rows arrive in pairs, so each of their positives already has a negative; hard negatives arrive unpaired. Trimming the two sides to equal length compared unpaired positives (none) against unpaired negatives (all the hard negatives) and kept the smaller — **zero**. 40 pairs + 200 hard negatives kept 40 pairs and none of the 200. Nothing raised: the build would have succeeded, every fold would have been balanced, and the most valuable source would just have been missing — leaving a set that teaches "fixed or not" and misses the 15-of-23 false-alarm problem Model C exists for. | running `balance()` on a stand-in of the real data shape before the harvest landed, rather than waiting to read the output | `HARD_NEGATIVE_SHARE = 0.5` reserves half of each class's negative budget for hard negatives before any post-fix row is used; whichever kind runs short, the other fills the gap |
+| 20 | My own test had **blessed** bug 19: it asserted `balance_drop == 20` and that only paired rows survived, i.e. it encoded the broken behaviour as the expectation. | writing the reproduction above and finding the existing test agreed with the bug | test rewritten to assert the mix; the reproduction kept as its own class so the shape is documented |
+| 21 | The first fix kept *all* positives and sized the negatives to match, so a class with scarce negatives came out lopsided — 40 positives against 8 negatives — defeating the point of balancing. | three pre-existing balance tests failing immediately | the smaller side sets the size; positives are drawn from the chosen pairs first so a paired negative always arrives with its own positive |

@@ -282,20 +282,34 @@ repositories would lose one to the test and could then no longer appear in all t
 coverage wins, and any class consequently absent from the locked test is printed and recorded in the
 manifest. That was found by the fold-coverage test, not in review.
 
-Training folds are balanced to 1:1 **per threat class** by dropping from the majority label. The
+Training folds are balanced to 1:1 **per threat class**, with the smaller side setting the size. The
 locked test keeps whatever ratio the sources gave it: a precision figure measured on a balanced test
 says nothing about the queue a reviewer actually faces.
 
-### Four choices in the balancing and pairing, and why
+### Five choices in the balancing and pairing, and why
 
-**A pair is never broken.** A vulnerable function and its own fix, or a clean description and its
-poisoned twin, come as a pair, and a pair is already 1:1 — so every complete pair is kept and only
-the unpaired surplus is trimmed. Dropping rows independently would split pairs, and the plan
-requires a pairwise bias check: Model C must score the fix *lower* than the vulnerable version,
-reported as pairwise accuracy. Half a pair cannot be scored that way, and the loss would have shown
-up later as a shrunken bias check rather than as a balancing decision anyone made on purpose. Both
+**Half of each class's negative budget is reserved for hard negatives** (`HARD_NEGATIVE_SHARE`), and
+this is the most consequential choice in the builder. Advisory rows arrive in *pairs*, so each of
+their positives already has a negative. Hard negatives — real MCP functions that look dangerous and
+are not — arrive unpaired. A rule that simply trimmed the two sides to equal length therefore
+compared unpaired positives (none) against unpaired negatives (all the hard negatives) and kept the
+smaller: **zero**. Measured on a stand-in of the real shape, 40 pairs plus 200 hard negatives kept
+all 40 pairs and **none** of the 200.
+
+Nothing would have raised. The build would have succeeded, every fold would have been balanced, and
+the single most valuable source would simply have been absent — leaving a dataset of advisory pairs
+that teaches "fixed or not" and misses exactly what Mid-1 measured: 15 of 23 popular benign servers
+landing in REVIEW on a function that merely *looks* like a sink. Half is a deliberate floor, not a
+tuned value: enough that the operational signal is always present, while leaving room for the pairs
+the bias check needs. Whichever kind runs short, the other fills the gap, so 1:1 still holds.
+
+**A negative taken from a pair always arrives with its own positive.** The plan's pairwise bias
+check — Model C must score the fix *lower* than the vulnerable version, reported as pairwise
+accuracy — needs both halves of the same function. So positives are drawn from the chosen pairs
+first and any shortfall filled from the rest, rather than picking the two sides independently. Both
 halves land in the same fold because they share a repository and folds are assigned by repository;
-a test asserts that rather than relying on it.
+a test asserts that rather than relying on it. `pairs_kept:fold<N>` in `MANIFEST.json` is the
+size of the bias check.
 
 **A pair whose other half was already dropped is demoted, not kept for free.** Length limits, the
 internal dedup and the overlap check all remove rows. What is left is a single, and it is counted as
