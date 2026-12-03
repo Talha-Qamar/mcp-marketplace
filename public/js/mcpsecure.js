@@ -444,7 +444,7 @@ async function renderPipelineAnimation(container, scanResult, onComplete, liveFa
       <div class="mcs-stage mcs-stage-pending" id="stage-modelc">
         <div class="mcs-stage-icon">🤖</div>
         <div class="mcs-stage-body">
-          <div class="mcs-stage-title">Model C — Verification Agent ${simBadge('Autonomous triage for flagged patterns')}</div>
+          <div class="mcs-stage-title">Model C — Verification (advisory, REVIEW only)</div>
           <div class="mcs-stage-content" id="modelc-content"></div>
         </div>
         <div class="mcs-stage-spinner" id="modelc-spinner"></div>
@@ -635,20 +635,7 @@ async function renderPipelineAnimation(container, scanResult, onComplete, liveFa
     stageStart('stage-modelc');
     await stageDelay(STAGE_DELAY * 1.2);
 
-    const tri = scanRecord.triage;
-    const rec = tri && tri.recommendation;
-    document.getElementById('modelc-content').innerHTML = `
-      <div class="mcs-modelc-panel">
-        <div class="mcs-modelc-icon">🤖</div>
-        <div>
-          <strong>Model C — verification agent (advisory):</strong>
-          ${rec ? `
-          <p style="margin:0.5rem 0;color:var(--text-2);font-size:0.875rem;">Recommendation: <strong>${escapeHtml(rec.decision)}</strong> — ${escapeHtml(rec.rationale)}</p>`
-          : `<p style="margin:0.5rem 0;color:var(--text-2);font-size:0.875rem;">${tri ? `Model C ${escapeHtml(tri.status)}${tri.error ? ': ' + escapeHtml(tri.error) : ''}.` : 'Model C is not configured yet.'} The submission goes to the admin review queue.</p>`}
-          <div class="mcs-modelc-note">Model C never changes the verdict: an admin approves or rejects every REVIEW.</div>
-        </div>
-      </div>
-    `;
+    document.getElementById('modelc-content').innerHTML = renderModelC(scanRecord.triage);
     stageDone('stage-modelc');
   }
 
@@ -1814,6 +1801,55 @@ window.renderVerdictEvidence = renderVerdictEvidence;
   `;
   document.head.appendChild(st);
 })();
+
+/**
+ * Model C card (REVIEW only). Everything comes from scanRecord.triage, i.e.
+ * what the triage service actually answered: decision, rationale, per-finding
+ * decisions and its identity. A stub (engine "heuristic") is labelled as one.
+ * Advisory: it never changes the verdict; the admin decides.
+ */
+function renderModelC(tri, { compact = false } = {}) {
+  const note = '<div class="mcs-modelc-note">Advisory: Model C never changes the verdict. An admin approves or rejects every REVIEW.</div>';
+  const p = txt => `<p style="margin:0.5rem 0;color:var(--text-2);font-size:0.875rem;">${txt}</p>`;
+  let body;
+  if (!tri) {
+    body = p('Model C is turned off for this scan. The submission goes to the admin review queue.');
+  } else if (tri.status !== 'ok' || !tri.recommendation) {
+    const what = tri.status === 'unavailable' ? 'is not running' : `returned ${escapeHtml(tri.status)}`;
+    body = p(`Model C ${what}${tri.error ? ` (${escapeHtml(tri.error)})` : ''}. The verdict stands; the admin decides without Model C's advice.`);
+  } else {
+    const rec = tri.recommendation;
+    const a = tri.analyzer || {};
+    const stub = a.engine !== 'model';
+    const badge = stub
+      ? '<span class="mcs-sim-badge" title="scripts/model_c_stub.py: fixed answers, not the trained model">STUB</span>'
+      : realAnalysisBadge('Trained Model C served over the analyzer contract. Advisory only.');
+    const colour = { reject: '#f87171', approve: '#4ade80', uncertain: '#fbbf24', confirm: '#f87171' };
+    const rows = (rec.per_finding || []).map(f => `<tr>
+        <td><code class="mcs-hash-short">${escapeHtml(String(f.finding_id || '').slice(7, 19))}</code></td>
+        <td>${escapeHtml(f.slot || '')}</td><td>${escapeHtml(f.threat || '')}</td>
+        <td style="color:${colour[f.decision] || 'inherit'};font-weight:600;">${escapeHtml(f.decision)}</td>
+        <td>${typeof f.p === 'number' ? f.p.toFixed(2) : ''}</td></tr>`).join('');
+    body = `
+      ${p(`Recommendation: <strong style="color:${colour[rec.decision] || 'inherit'}">${escapeHtml(rec.decision)}</strong> ${badge}`)}
+      ${rows ? `<table class="mcs-modelc-table" style="width:100%;font-size:0.8rem;border-collapse:collapse;margin:0.25rem 0 0.5rem;">
+        <thead><tr style="text-align:left;color:var(--text-3);"><th>Finding</th><th>Analyzer</th><th>Threat</th><th>Model C</th><th>p</th></tr></thead>
+        <tbody>${rows}</tbody></table>` : ''}
+      ${compact ? '' : `<details style="font-size:0.8rem;color:var(--text-2);"><summary>Rationale and model identity</summary>
+        <pre style="white-space:pre-wrap;margin:0.4rem 0;">${escapeHtml(rec.rationale)}</pre>
+        <div>${escapeHtml(a.id || 'model_c')} ${escapeHtml(a.version || '')} · ${escapeHtml(a.engine || '')} · <code class="mcs-hash-short">${escapeHtml(String(a.artifact_hash || '').slice(0, 23))}…</code></div>
+      </details>`}`;
+  }
+  return `
+    <div class="mcs-modelc-panel" data-testid="model-c-card">
+      <div class="mcs-modelc-icon">🤖</div>
+      <div style="flex:1;min-width:0;">
+        <strong>Model C — verification (advisory)</strong>
+        ${body}
+        ${note}
+      </div>
+    </div>`;
+}
 
 function escapeHtml(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
