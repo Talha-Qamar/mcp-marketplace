@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -169,6 +170,7 @@ def load_exclusions(path):
 
 def stage_advisories(api, args, excl):
     out, seen = [], set()
+    hits = Counter()
     for eco in ECOSYSTEMS:
         for cwe in sorted(CWE_THREAT):
             path = (f"/advisories?ecosystem={eco}&cwes={cwe.split('-')[1]}&type=reviewed"
@@ -177,16 +179,25 @@ def stage_advisories(api, args, excl):
             kept = 0
             for adv in rows:
                 gid = (adv.get("ghsa_id") or "").upper()
-                if not gid or gid in seen:
+                if not gid:
+                    hits["no advisory id"] += 1
+                    continue
+                if gid in seen:
+                    # Not an exclusion: an advisory with two CWEs comes back from both queries.
+                    # Counted so the per-query "kept" numbers reconcile with the total.
+                    hits["already seen under another CWE query"] += 1
                     continue
                 seen.add(gid)
                 if gid in excl["ghsa"]:
-                    continue        # Model B trained on this advisory
+                    hits["already used by Model B"] += 1
+                    continue
                 if adv.get("withdrawn_at"):
+                    hits["withdrawn"] += 1
                     continue
                 cwes = [c.get("cwe_id") for c in (adv.get("cwes") or []) if c.get("cwe_id")]
                 threats = sorted({CWE_THREAT[c] for c in cwes if c in CWE_THREAT})
                 if not threats:
+                    hits["no CWE this project maps"] += 1
                     continue
                 out.append({
                     "ghsa": gid,
@@ -210,7 +221,14 @@ def stage_advisories(api, args, excl):
     with dest.open("w", encoding="utf-8") as fh:
         for row in sorted(out, key=lambda r: r["ghsa"]):
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(f"\nwrote {dest}  ({len(out)} advisories, {len(excl['ghsa'])} excluded as Model B's)")
+    by_threat = Counter(t for r in out for t in r["threats"])
+    print(f"\nwrote {dest}  ({len(out)} advisories kept, published >= {args.since})")
+    for k, v in hits.most_common():
+        print(f"  dropped {v:5}  {k}")
+    print("  kept by threat: " + json.dumps(dict(by_threat.most_common())))
+    recent = sum(1 for r in out if (r.get("published_at") or "") >= "2026-10-11")
+    print(f"  {recent} of them published on or after 2026-10-11 (time-disjoint from Model B "
+          f"by construction)")
     print(f"api: {api.hits} cached, {api.misses} fetched, {api.errors} refused")
 
 
