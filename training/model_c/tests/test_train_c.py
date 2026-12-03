@@ -1,0 +1,267 @@
+"""Tests for the training script's metrics, calibration and threshold choice.
+
+Nothing here needs a GPU: `train_c.py` keeps torch and transformers inside the functions that use
+them, so the parts that decide what gets *reported* are testable on a laptop. They need to be. Every
+number in `RESULTS_model_c_v1.md` comes out of these functions, the gate in the brief is read off
+one of them, and a wrong metric is invisible -- it produces a plausible number that nobody can
+check against anything.
+"""
+import math
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE / "kaggle"))
+sys.path.insert(0, str(HERE.parents[1] / "model_c_service"))
+
+import train_c as tc
+
+
+class TestPrAuc(unittest.TestCase):
+    def test_perfect_ranking(self):
+        self.assertAlmostEqual(tc.pr_auc([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9]), 1.0, places=6)
+
+    def test_inverted_ranking_is_poor(self):
+        self.assertLess(tc.pr_auc([1, 1, 0, 0], [0.1, 0.2, 0.8, 0.9]), 0.6)
+
+    def test_all_negative_is_zero_not_a_crash(self):
+        self.assertEqual(tc.pr_auc([0, 0, 0], [0.1, 0.5, 0.9]), 0.0)
+
+    def test_all_positive_is_one(self):
+        self.assertAlmostEqual(tc.pr_auc([1, 1, 1], [0.1, 0.5, 0.9]), 1.0, places=6)
+
+    def test_a_hand_computed_case(self):
+        # labels [1,0,1,0] in descending score order:
+        #   rank 1, positive: recall 0.5, precision 1.000 -> 1.000 * 0.5 = 0.5
+        #   rank 2, negative: recall unchanged, contributes nothing
+        #   rank 3, positive: recall 1.0, precision 2/3   -> 0.667 * 0.5 = 0.3333
+        # Average precision = 0.8333.
+        self.assertAlmostEqual(tc.pr_auc([1, 0, 1, 0], [0.9, 0.8, 0.7, 0.6]), 5 / 6, places=6)
+
+    def test_positives_ranked_last_score_near_the_prevalence(self):
+        # 5 positives in 20 rows, all at the bottom. Average precision must be close to the 0.25
+        # base rate, not above it -- a metric that rewarded this ordering would be wrong.
+        labels = [0] * 15 + [1] * 5
+        scores = [1 - i / 20 for i in range(20)]
+        self.assertLess(tc.pr_auc(labels, scores), 0.30)
+
+
+class TestRocAuc(unittest.TestCase):
+    def test_perfect_and_inverted(self):
+        self.assertAlmostEqual(tc.roc_auc([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9]), 1.0, places=6)
+        self.assertAlmostEqual(tc.roc_auc([1, 1, 0, 0], [0.1, 0.2, 0.8, 0.9]), 0.0, places=6)
+
+    def test_all_scores_tied_is_one_half(self):
+        # Ties must average their ranks; counting them as wins would report 1.0 for a model that
+        # outputs a constant.
+        self.assertAlmostEqual(tc.roc_auc([0, 1, 0, 1], [0.5] * 4), 0.5, places=6)
+
+    def test_one_class_only(self):
+        self.assertEqual(tc.roc_auc([1, 1], [0.2, 0.8]), 0.0)
+
+
+class TestRecallAtFpr(unittest.TestCase):
+    def test_a_clean_separation_gives_full_recall(self):
+        labels = [1] * 10 + [0] * 10
+        scores = [0.9] * 10 + [0.1] * 10
+        self.assertAlmostEqual(tc.recall_at_fpr(labels, scores, 0.05), 1.0, places=6)
+
+    def test_the_budget_is_respected(self):
+        # 20 negatives at 5% allows exactly one false positive. The top-scoring row is a negative,
+        # so that one is spent immediately and only the positives below it can be recalled.
+        labels = [0] + [1] * 10 + [0] * 19
+        scores = [0.99] + [0.9 - i * 0.01 for i in range(10)] + [0.1] * 19
+        self.assertAlmostEqual(tc.recall_at_fpr(labels, scores, 0.05), 1.0, places=6)
+
+    def test_a_negative_heavy_top_gives_low_recall(self):
+        labels = [0] * 5 + [1] * 10 + [0] * 15
+        scores = [0.99] * 5 + [0.9] * 10 + [0.1] * 15
+        self.assertLess(tc.recall_at_fpr(labels, scores, 0.05), 0.2)
+
+    def test_degenerate_inputs(self):
+        self.assertEqual(tc.recall_at_fpr([1, 1], [0.5, 0.6], 0.05), 0.0)
+        self.assertEqual(tc.recall_at_fpr([0, 0], [0.5, 0.6], 0.05), 0.0)
+
+
+class TestEce(unittest.TestCase):
+    def test_a_perfectly_calibrated_set_is_near_zero(self):
+        labels, probs = [], []
+        for _ in range(100):
+            labels.append(1)
+            probs.append(1.0)
+            labels.append(0)
+            probs.append(0.0)
+        self.assertLess(tc.ece(labels, probs), 1e-9)
+
+    def test_confident_and_wrong_is_near_one(self):
+        self.assertGreater(tc.ece([0] * 50, [1.0] * 50), 0.9)
+
+    def test_every_row_lands_in_a_bin(self):
+        # A row at exactly 0.0 must be counted; dropping it would understate the error.
+        self.assertGreater(tc.ece([1] * 10, [0.0] * 10), 0.9)
+
+    def test_empty(self):
+        self.assertEqual(tc.ece([], []), 0.0)
+
+
+class TestTemperature(unittest.TestCase):
+    def test_an_overconfident_model_gets_a_temperature_above_one(self):
+        # Logits far from zero but only 80% correct: the fix is to divide them down.
+        labels = [1] * 80 + [0] * 20
+        logits = [8.0] * 100
+        t, after, before = tc.fit_temperature(labels, logits)
+        self.assertGreater(t, 1.0)
+        self.assertLess(after, before)
+
+    def test_an_underconfident_model_gets_a_temperature_below_one(self):
+        labels = [1] * 50 + [0] * 50
+        logits = [0.2] * 50 + [-0.2] * 50
+        t, after, before = tc.fit_temperature(labels, logits)
+        self.assertLess(t, 1.0)
+        self.assertLessEqual(after, before + 1e-9)
+
+    def test_temperature_never_reorders_anything(self):
+        # It is a monotone transform, so PR-AUC must be untouched. If calibration changed the
+        # ranking it would be changing the model, not its confidence.
+        labels = [1, 0, 1, 0, 1, 1, 0, 0]
+        logits = [2.0, -1.0, 0.5, -3.0, 1.5, 0.2, -0.3, -2.0]
+        before = tc.pr_auc(labels, tc.probs_from(logits, 1.0))
+        after = tc.pr_auc(labels, tc.probs_from(logits, 2.7))
+        self.assertAlmostEqual(before, after, places=9)
+
+    def test_probs_from_matches_the_service_formula(self):
+        # model_c.py computes sigmoid(logit / T). A mismatch here is a parity failure at 1e-3.
+        for z in (-5.0, -0.3, 0.0, 1.7, 12.0):
+            for t in (0.5, 1.0, 2.3):
+                self.assertAlmostEqual(tc.probs_from([z], t)[0],
+                                       1.0 / (1.0 + math.exp(-z / t)), places=12)
+
+    def test_extreme_logits_do_not_overflow(self):
+        self.assertAlmostEqual(tc.probs_from([1e9], 1.0)[0], 1.0, places=9)
+        self.assertAlmostEqual(tc.probs_from([-1e9], 1.0)[0], 0.0, places=9)
+
+
+class TestThresholdChoice(unittest.TestCase):
+    def setUp(self):
+        # 60 positives at high probability, 40 negatives at low -- separable, so a threshold
+        # reaching 0.90 precision exists.
+        self.labels = [1] * 60 + [0] * 40
+        self.probs = [0.80 + i * 0.002 for i in range(60)] + [0.05 + i * 0.002 for i in range(40)]
+
+    def test_t_c_reaches_the_target(self):
+        got = tc.choose_t_c(self.labels, self.probs)
+        self.assertIsNotNone(got)
+        t, precision, n = got
+        self.assertGreaterEqual(precision, 0.90)
+        self.assertGreaterEqual(n, 20)
+
+    def test_t_c_is_the_lowest_threshold_that_works(self):
+        # Any higher threshold also meets the target but confirms fewer findings, and every
+        # unconfirmed finding is work pushed back onto the reviewer.
+        t, _, n = tc.choose_t_c(self.labels, self.probs)
+        lower = [p for p in sorted(set(round(p, 4) for p in self.probs)) if p < t]
+        for candidate in lower[-5:]:
+            confirmed = [y for y, p in zip(self.labels, self.probs) if p >= candidate]
+            if len(confirmed) >= 20:
+                self.assertLess(sum(confirmed) / len(confirmed), 0.90)
+
+    def test_t_r_reaches_the_npv_target(self):
+        got = tc.choose_t_r(self.labels, self.probs)
+        self.assertIsNotNone(got)
+        _t, npv, n = got
+        self.assertGreaterEqual(npv, 0.90)
+        self.assertGreaterEqual(n, 20)
+
+    def test_an_unreachable_target_returns_none_rather_than_a_pretend_threshold(self):
+        # A model with no signal at all: the caller must see the gate fail, not a quiet 0.5.
+        labels = [i % 2 for i in range(100)]
+        probs = [0.5] * 100
+        self.assertIsNone(tc.choose_t_c(labels, probs))
+        self.assertIsNone(tc.choose_t_r(labels, probs))
+
+    def test_a_tiny_confirmed_set_is_not_accepted(self):
+        # Three rows at 0.99 giving 100% precision is not evidence of 0.90 precision.
+        labels = [1, 1, 1] + [0] * 97
+        probs = [0.99, 0.99, 0.99] + [0.4] * 97
+        self.assertIsNone(tc.choose_t_c(labels, probs))
+
+    def test_decisions_respect_the_two_thresholds(self):
+        self.assertEqual(tc.decisions([0.95, 0.5, 0.02], 0.9, 0.1),
+                         ["confirm", "uncertain", "reject"])
+
+    def test_a_probability_exactly_on_a_threshold_decides(self):
+        # The service uses p >= t_c and p <= t_r; the boundary must not fall into uncertain.
+        self.assertEqual(tc.decisions([0.9, 0.1], 0.9, 0.1), ["confirm", "reject"])
+
+
+class TestReportBlock(unittest.TestCase):
+    def rows(self, n):
+        return [{"threat": "ssrf" if i % 2 else "command_injection",
+                 "language": "python", "kind": "code", "source": "ghsa_pre_fix"}
+                for i in range(n)]
+
+    def test_the_block_carries_everything_the_results_file_needs(self):
+        labels = [1] * 30 + [0] * 30
+        probs = [0.9] * 30 + [0.05] * 30
+        block = tc.report_block(self.rows(60), labels, probs, 0.9, 0.1)
+        for key in ("n", "positives", "pr_auc", "roc_auc", "recall_at_5pct_fpr", "ece",
+                    "confirm_precision", "reject_npv", "uncertain_rate",
+                    "by_threat", "by_language", "by_kind", "by_source"):
+            self.assertIn(key, block)
+
+    def test_slices_sum_back_to_the_total(self):
+        labels = [1] * 30 + [0] * 30
+        probs = [0.9] * 30 + [0.05] * 30
+        block = tc.report_block(self.rows(60), labels, probs, 0.9, 0.1)
+        self.assertEqual(sum(v["n"] for v in block["by_threat"].values()), block["n"])
+
+    def test_an_empty_confirm_set_reports_none_not_zero(self):
+        # Reporting 0.0 precision for "nothing was confirmed" would read as a failing model.
+        block = tc.report_block(self.rows(10), [1] * 10, [0.5] * 10, 0.9, 0.1)
+        self.assertIsNone(block["confirm_precision"])
+        self.assertEqual(block["uncertain_rate"], 1.0)
+
+
+class TestBaselines(unittest.TestCase):
+    def test_always_agree_precision_is_the_base_rate(self):
+        labels = [1] * 40 + [0] * 60
+        got = tc.baselines([{}] * 100, labels, [0.5] * 100, 0.9, 0.1)
+        self.assertAlmostEqual(got["always_agree_with_analyzer"]["confirm_precision"], 0.4)
+
+    def test_disagreement_counts_only_real_false_positives(self):
+        # 10 true positives the model confirms, 10 false positives it rejects -> disagreement 1.0.
+        labels = [1] * 10 + [0] * 10
+        probs = [0.95] * 10 + [0.02] * 10
+        got = tc.baselines([{}] * 20, labels, probs, 0.9, 0.1)
+        self.assertAlmostEqual(got["model_c_disagreement_on_analyzer_false_positives"], 1.0)
+
+    def test_a_rubber_stamp_model_scores_zero_disagreement(self):
+        # Confirms everything, including every false positive. This is the failure that looks like
+        # success, so the number has to be reported.
+        labels = [1] * 10 + [0] * 10
+        got = tc.baselines([{}] * 20, labels, [0.99] * 20, 0.9, 0.1)
+        self.assertAlmostEqual(got["model_c_disagreement_on_analyzer_false_positives"], 0.0)
+
+
+class TestServingContract(unittest.TestCase):
+    """The script must agree with model_c_service, not merely resemble it."""
+
+    def test_the_default_window_comes_from_the_service_s_own_config(self):
+        import textprep
+        self.assertEqual(textprep.DEFAULT_CONFIG["max_len"], 1024)
+        self.assertEqual(textprep.DEFAULT_CONFIG["stride"], 768)
+        self.assertEqual(textprep.DEFAULT_CONFIG["max_windows"], 4)
+
+    def test_the_grids_are_the_ones_the_plan_fixes(self):
+        self.assertEqual(tc.LR_GRID, (2e-5, 3e-5))
+        self.assertEqual(tc.EPOCH_GRID, (2, 3))
+
+    def test_the_targets_are_the_ones_the_plan_fixes(self):
+        self.assertEqual(tc.TARGET_CONFIRM_PRECISION, 0.90)
+        self.assertEqual(tc.TARGET_REJECT_NPV, 0.90)
+        self.assertEqual(tc.FPR_FOR_RECALL, 0.05)
+
+
+if __name__ == "__main__":
+    unittest.main()

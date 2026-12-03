@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""Phase 3b: train, cross-validate and calibrate Model C on a Kaggle T4.
+
+  python train_c.py --data /kaggle/input/model-c-data --code /kaggle/input/model-c-code \
+                    --out /kaggle/working/model_c_v1 --stage all
+
+Stages, in the order the plan fixes them (`handoff/FINAL1_PLAN.md` 3b):
+
+  sweep      fold 0 held out; lr {2e-5, 3e-5} x epochs {2, 3}; pick by PR-AUC averaged with
+             recall at 5% false-positive rate
+  cv         3-fold cross-validation with the chosen setting, keeping every out-of-fold score
+  calibrate  temperature on the out-of-fold logits, then t_c for confirm precision >= 0.90 and
+             t_r for reject NPV >= 0.90
+  final      retrain on all three folds and write model_c_v1/ with the fitted thresholds
+  test       score the locked test ONCE and write test_predictions.json
+  ablation   the same pipeline with the analyzer score in the input, to show what C gains by not
+             being told
+
+Two things here are not free choices, they are required for the service to agree with this script:
+
+**Windowing and pooling.** `model_c_service/model_c.py` windows with `textprep.windows(ids,
+max_len - 2, stride, max_windows)`, wraps each window in [CLS]/[SEP], and takes the **maximum**
+logit over an example's windows. Training does the same -- the loss is computed on the pooled
+logit, not per window. Training on windows independently would be easier and wrong: it would label
+a benign window of a vulnerable function as vulnerable, and the model served would not be the model
+trained.
+
+**Temperature applies to the logit.** The service computes `sigmoid(logit / T)`. Fitting a
+temperature on probabilities instead would produce a number that means something different in the
+two places, and `parity_check.py` compares to 1e-3.
+
+The input text comes from the repository's own `textprep.build_input`, imported from `--code`, not
+reimplemented. Anti-bias rule 1 lives in that one function; a second copy here would be free to
+drift and nothing would notice.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+import random
+import sys
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+SEED = 20261203
+BATCH_WINDOWS = 16          # windows per forward pass, not examples; a T4 holds this at 1024 tokens
+EVAL_BATCH_WINDOWS = 32
+GRAD_ACCUM_EXAMPLES = 8
+LR_GRID = (2e-5, 3e-5)
+EPOCH_GRID = (2, 3)
+TARGET_CONFIRM_PRECISION = 0.90
+TARGET_REJECT_NPV = 0.90
+FPR_FOR_RECALL = 0.05
+ECE_BINS = 10
+
+
+def log(*a):
+    print(f"[{time.strftime('%H:%M:%S')}]", *a, flush=True)
+
+
+# --------------------------------------------------------------------------- data
+
+def read_jsonl(path):
+    rows = []
+    with Path(path).open(encoding="utf-8") as fh:
+        for n, line in enumerate(fh, 1):
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError as e:
+                    sys.exit(f"{path}:{n}: {e}")
+    return rows
+
+
+def as_finding(row, include_score=False):
+    """A dataset row in the shape `textprep.build_input` expects.
+
+    The row carries no score, severity or analyzer id -- the builder does not write them. The
+    ablation has to invent a score, and it says so in the report rather than quietly reusing a
+    label, which would make the ablation a measure of leakage rather than of the score's value."""
+    finding = {
+        "threat": row["threat"],
+        "location": {"path": row.get("path"), "function": row.get("tool_name")},
+    }
+    if include_score:
+        finding["score"] = row.get("analyzer_score")
+    return finding
+
+
+def build_texts(rows, textprep, include_score=False):
+    """One input string per row, through the service's own formatter."""
+    texts = []
+    for row in rows:
+        bundle = {
+            "tools": [{"name": row.get("tool_name") or "handler",
+                       "description": row["evidence"] if row["kind"] == "text" else "",
+                       "inputSchema": {"properties": {p: {} for p in (row.get("tool_params") or [])}}}],
+            "files": [{"path": row.get("path") or "handler",
+                       "content": row["evidence"] if row["kind"] == "code" else ""}],
+        }
+        text = textprep.build_input(as_finding(row, include_score), bundle,
+                                    include_score=include_score)
+        # The builder already holds the evidence; build_input is used for the *format* so the
+        # [THREAT]/[KIND]/[TOOL]/[EVIDENCE] layout and the no-score rule are the service's, not a
+        # copy. If the formatter ever stops carrying the evidence through, fail loudly here
+        # rather than train on headers alone.
+        if row["evidence"][:40].strip() and row["evidence"][:40].strip() not in text:
+            raise SystemExit(
+                "textprep.build_input did not carry the evidence into the input text.\n"
+                f"  row {row['id'][:12]} kind={row['kind']}\n  got: {text[:200]}")
+        texts.append(text)
+    return texts
+
+
+# ------------------------------------------------------------------------ batching
+
+def windows_for(texts, tok, cfg, max_windows=None):
+    """[[token id lists]] -- the windows of each text, exactly as the service cuts them."""
+    import textprep
+    out = []
+    for t in texts:
+        ids = tok(t, add_special_tokens=False, truncation=False)["input_ids"] or [tok.unk_token_id]
+        wins, _dropped = textprep.windows(ids, cfg["max_len"] - 2, cfg["stride"],
+                                          max_windows or cfg["max_windows"])
+        out.append([[tok.cls_token_id] + w + [tok.sep_token_id] for w in wins])
+    return out
+
+
+def pad_batch(items, pad_id, torch):
+    width = max(len(x) for x in items)
+    ids = torch.tensor([x + [pad_id] * (width - len(x)) for x in items])
+    att = torch.tensor([[1] * len(x) + [0] * (width - len(x)) for x in items])
+    return ids, att
+
+
+def pooled_logits(model, tok, window_sets, torch, device, batch_windows, grad=False):
+    """Max logit per example, over that example's windows.
+
+    Every window of every example in the call goes through in flat batches and is then scattered
+    back to its owner, so one example with four windows and three with one are not four separate
+    forward passes."""
+    flat, owner = [], []
+    for i, wins in enumerate(window_sets):
+        for w in wins:
+            flat.append(w)
+            owner.append(i)
+    if not flat:
+        return torch.zeros(len(window_sets), device=device)
+    pooled = torch.full((len(window_sets),), float("-inf"), device=device)
+    ctx = torch.enable_grad() if grad else torch.no_grad()
+    with ctx:
+        for b in range(0, len(flat), batch_windows):
+            ids, att = pad_batch(flat[b:b + batch_windows], tok.pad_token_id, torch)
+            logits = model(input_ids=ids.to(device), attention_mask=att.to(device)).logits.float()
+            col = logits[:, -1] if logits.shape[-1] > 1 else logits[:, 0]
+            for k in range(col.shape[0]):
+                j = owner[b + k]
+                pooled[j] = torch.maximum(pooled[j], col[k])
+    return pooled
+
+
+# -------------------------------------------------------------------------- metrics
+
+def pr_auc(labels, scores):
+    """Average precision. Written out so the kernel needs no sklearn pin."""
+    order = sorted(range(len(scores)), key=lambda i: -scores[i])
+    positives = sum(labels)
+    if positives == 0:
+        return 0.0
+    tp = fp = 0
+    total, last_recall = 0.0, 0.0
+    for i in order:
+        if labels[i]:
+            tp += 1
+        else:
+            fp += 1
+        recall = tp / positives
+        precision = tp / (tp + fp)
+        total += precision * (recall - last_recall)
+        last_recall = recall
+    return total
+
+
+def roc_auc(labels, scores):
+    pos = [s for s, y in zip(scores, labels) if y]
+    neg = [s for s, y in zip(scores, labels) if not y]
+    if not pos or not neg:
+        return 0.0
+    order = sorted(range(len(scores)), key=lambda i: scores[i])
+    ranks, i = [0.0] * len(scores), 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and scores[order[j + 1]] == scores[order[i]]:
+            j += 1
+        avg = (i + j) / 2.0 + 1.0
+        for k in range(i, j + 1):
+            ranks[order[k]] = avg
+        i = j + 1
+    rank_sum = sum(r for r, y in zip(ranks, labels) if y)
+    n1, n0 = len(pos), len(neg)
+    return (rank_sum - n1 * (n1 + 1) / 2.0) / (n1 * n0)
+
+
+def recall_at_fpr(labels, scores, max_fpr):
+    """Highest recall reachable without exceeding `max_fpr`."""
+    negatives = len(labels) - sum(labels)
+    positives = sum(labels)
+    if not positives or not negatives:
+        return 0.0
+    order = sorted(range(len(scores)), key=lambda i: -scores[i])
+    tp = fp = 0
+    best = 0.0
+    for i in order:
+        if labels[i]:
+            tp += 1
+        else:
+            fp += 1
+        if fp / negatives <= max_fpr:
+            best = max(best, tp / positives)
+        else:
+            break
+    return best
+
+
+def ece(labels, probs, bins=ECE_BINS):
+    """Expected calibration error, equal-width bins."""
+    if not labels:
+        return 0.0
+    total = 0.0
+    for b in range(bins):
+        lo, hi = b / bins, (b + 1) / bins
+        idx = [i for i, p in enumerate(probs) if (p > lo or b == 0) and p <= hi]
+        if not idx:
+            continue
+        conf = sum(probs[i] for i in idx) / len(idx)
+        acc = sum(labels[i] for i in idx) / len(idx)
+        total += (len(idx) / len(labels)) * abs(conf - acc)
+    return total
+
+
+def fit_temperature(labels, logits):
+    """One scalar T minimising NLL of sigmoid(logit / T). Ternary search on a convex-enough range."""
+    def nll(t):
+        total = 0.0
+        for y, z in zip(labels, logits):
+            v = max(-60.0, min(60.0, z / t))
+            p = 1.0 / (1.0 + math.exp(-v))
+            p = min(max(p, 1e-12), 1 - 1e-12)
+            total -= y * math.log(p) + (1 - y) * math.log(1 - p)
+        return total / max(1, len(labels))
+
+    lo, hi = 0.05, 10.0
+    for _ in range(80):
+        m1 = lo + (hi - lo) / 3
+        m2 = hi - (hi - lo) / 3
+        if nll(m1) < nll(m2):
+            hi = m2
+        else:
+            lo = m1
+    t = (lo + hi) / 2
+    return t, nll(t), nll(1.0)
+
+
+def probs_from(logits, t):
+    return [1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, z / t)))) for z in logits]
+
+
+def choose_t_c(labels, probs, target=TARGET_CONFIRM_PRECISION):
+    """Lowest threshold whose confirm precision still reaches the target.
+
+    Lowest, not any: a higher threshold also meets it but confirms less, and the uncertain rate is
+    work pushed back onto the reviewer. If no threshold reaches the target the caller is told, and
+    the gate in the brief applies -- stop and escalate, do not lower the target."""
+    candidates = sorted(set(round(p, 4) for p in probs), reverse=True)
+    best = None
+    for t in candidates:
+        confirmed = [y for y, p in zip(labels, probs) if p >= t]
+        if len(confirmed) < 20:
+            continue
+        precision = sum(confirmed) / len(confirmed)
+        if precision >= target:
+            best = (t, precision, len(confirmed))
+    return best
+
+
+def choose_t_r(labels, probs, target=TARGET_REJECT_NPV):
+    """Highest threshold whose reject NPV still reaches the target (NPV = share of rejects that
+    really were false positives)."""
+    candidates = sorted(set(round(p, 4) for p in probs))
+    best = None
+    for t in candidates:
+        rejected = [y for y, p in zip(labels, probs) if p <= t]
+        if len(rejected) < 20:
+            continue
+        npv = sum(1 for y in rejected if y == 0) / len(rejected)
+        if npv >= target:
+            best = (t, npv, len(rejected))
+    return best
+
+
+def decisions(probs, t_c, t_r):
+    return ["confirm" if p >= t_c else "reject" if p <= t_r else "uncertain" for p in probs]
+
+
+def report_block(rows, labels, probs, t_c, t_r):
+    """Everything RESULTS_model_c_v1.md needs, overall and sliced."""
+    out = {
+        "n": len(labels), "positives": sum(labels),
+        "pr_auc": round(pr_auc(labels, probs), 4),
+        "roc_auc": round(roc_auc(labels, probs), 4),
+        "recall_at_5pct_fpr": round(recall_at_fpr(labels, probs, FPR_FOR_RECALL), 4),
+        "ece": round(ece(labels, probs), 4),
+    }
+    dec = decisions(probs, t_c, t_r)
+    conf = [labels[i] for i, d in enumerate(dec) if d == "confirm"]
+    rej = [labels[i] for i, d in enumerate(dec) if d == "reject"]
+    out["confirm_n"] = len(conf)
+    out["confirm_precision"] = round(sum(conf) / len(conf), 4) if conf else None
+    out["reject_n"] = len(rej)
+    out["reject_npv"] = round(sum(1 for y in rej if y == 0) / len(rej), 4) if rej else None
+    out["uncertain_rate"] = round(dec.count("uncertain") / len(dec), 4) if dec else None
+
+    def slice_by(key):
+        groups = defaultdict(lambda: ([], []))
+        for row, y, p in zip(rows, labels, probs):
+            k = row.get(key) or "unknown"
+            groups[k][0].append(y)
+            groups[k][1].append(p)
+        got = {}
+        for k, (ys, ps) in sorted(groups.items()):
+            d = decisions(ps, t_c, t_r)
+            c = [ys[i] for i, x in enumerate(d) if x == "confirm"]
+            r = [ys[i] for i, x in enumerate(d) if x == "reject"]
+            got[k] = {
+                "n": len(ys), "positives": sum(ys),
+                "pr_auc": round(pr_auc(ys, ps), 4),
+                "confirm_precision": round(sum(c) / len(c), 4) if c else None,
+                "reject_npv": round(sum(1 for y in r if y == 0) / len(r), 4) if r else None,
+                "uncertain_rate": round(d.count("uncertain") / len(d), 4),
+            }
+        return got
+
+    out["by_threat"] = slice_by("threat")
+    out["by_language"] = slice_by("language")
+    out["by_kind"] = slice_by("kind")
+    out["by_source"] = slice_by("source")
+    return out
+
+
+def baselines(rows, labels, probs, t_c, t_r):
+    """The two the plan names, so the headline number has something to beat.
+
+    "Always agree with the analyzer" is the one that matters: every row in this dataset is a claim
+    an analyzer made, so agreeing always means confirming always. A Model C that cannot beat it is
+    not adding anything, however good its accuracy looks."""
+    n = len(labels)
+    agree_precision = sum(labels) / n if n else None
+    dec = decisions(probs, t_c, t_r)
+    source_fp = [i for i, y in enumerate(labels) if y == 0]
+    disagreement = (sum(1 for i in source_fp if dec[i] == "reject") / len(source_fp)
+                    if source_fp else None)
+    return {
+        "always_agree_with_analyzer": {
+            "confirm_precision": round(agree_precision, 4) if agree_precision else None,
+            "uncertain_rate": 0.0, "note": "confirms every finding; precision is the base rate",
+        },
+        "always_uncertain": {"confirm_precision": None, "uncertain_rate": 1.0,
+                             "note": "never decides; leaves the whole queue to the reviewer"},
+        "model_c_disagreement_on_analyzer_false_positives": (
+            round(disagreement, 4) if disagreement is not None else None),
+        "disagreement_note": ("share of true false positives Model C actually rejects. High "
+                              "accuracy with low disagreement means it is rubber-stamping the "
+                              "analyzer and is worthless -- fyp/ownership/mustafa.md section 3 "
+                              "names this as the failure to watch first"),
+    }
+
+
+# -------------------------------------------------------------------------- training
+
+def set_seed(seed=SEED):
+    import numpy as np
+    import torch
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
+
+def fresh_model(cfg, device):
+    from transformers import AutoModelForSequenceClassification
+    model = AutoModelForSequenceClassification.from_pretrained(
+        cfg["backbone"], num_labels=1)       # one logit, so serving reads logits[:, 0]
+    return model.to(device)
+
+
+def train_once(train_rows, val_rows, cfg, tok, lr, epochs, device, textprep,
+               include_score=False):
+    """Train on `train_rows`, return (model, val logits). Loss is on the pooled logit."""
+    import torch
+    set_seed()
+    model = fresh_model(cfg, device)
+    train_texts = build_texts(train_rows, textprep, include_score)
+    train_windows = windows_for(train_texts, tok, cfg)
+    labels = [float(r["label"]) for r in train_rows]
+
+    optim = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
+    steps = max(1, (len(train_rows) // GRAD_ACCUM_EXAMPLES) * epochs)
+    sched = torch.optim.lr_scheduler.OneCycleLR(optim, max_lr=lr, total_steps=steps,
+                                                pct_start=0.1, anneal_strategy="linear")
+    loss_fn = torch.nn.BCEWithLogitsLoss()
+    order = list(range(len(train_rows)))
+    rng = random.Random(SEED)
+    done = 0
+
+    for epoch in range(epochs):
+        model.train()
+        rng.shuffle(order)
+        running = 0.0
+        for b in range(0, len(order), GRAD_ACCUM_EXAMPLES):
+            chunk = order[b:b + GRAD_ACCUM_EXAMPLES]
+            optim.zero_grad(set_to_none=True)
+            pooled = pooled_logits(model, tok, [train_windows[i] for i in chunk], torch, device,
+                                   BATCH_WINDOWS, grad=True)
+            y = torch.tensor([labels[i] for i in chunk], device=device)
+            loss = loss_fn(pooled, y)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optim.step()
+            if done < steps:
+                sched.step()
+                done += 1
+            running += float(loss)
+        log(f"    epoch {epoch + 1}/{epochs} loss {running / max(1, len(order) // GRAD_ACCUM_EXAMPLES):.4f}")
+
+    val_logits = predict(model, val_rows, cfg, tok, device, textprep, include_score)
+    return model, val_logits
+
+
+def predict(model, rows, cfg, tok, device, textprep, include_score=False):
+    import torch
+    model.eval()
+    texts = build_texts(rows, textprep, include_score)
+    wins = windows_for(texts, tok, cfg)
+    out = []
+    for b in range(0, len(rows), 8):
+        pooled = pooled_logits(model, tok, wins[b:b + 8], torch, device, EVAL_BATCH_WINDOWS)
+        out.extend(float(v) for v in pooled)
+    return out
+
+
+# ------------------------------------------------------------------------------ main
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--data", required=True, help="directory holding fold0..2 and test_locked")
+    ap.add_argument("--code", required=True,
+                    help="directory holding textprep.py, so the input format is the service's")
+    ap.add_argument("--out", default="/kaggle/working/model_c_v1")
+    ap.add_argument("--stage", default="all",
+                    choices=["all", "sweep", "cv", "final", "test", "ablation"])
+    ap.add_argument("--lr", type=float, default=None, help="skip the sweep and use this")
+    ap.add_argument("--epochs", type=int, default=None)
+    ap.add_argument("--max-rows", type=int, default=0, help="smoke test on a slice")
+    args = ap.parse_args()
+
+    sys.path.insert(0, str(Path(args.code).resolve()))
+    import textprep
+    import torch
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    log(f"device {device}; transformers", __import__("transformers").__version__)
+
+    data = Path(args.data)
+    folds = [read_jsonl(data / f"fold{k}.jsonl") for k in range(3)]
+    locked = read_jsonl(data / "test_locked.jsonl")
+    if args.max_rows:
+        folds = [f[:args.max_rows] for f in folds]
+        locked = locked[:args.max_rows]
+    log(f"folds {[len(f) for f in folds]}  locked test {len(locked)}")
+
+    cfg = dict(textprep.DEFAULT_CONFIG)
+    cfg["threats"] = sorted({r["threat"] for f in folds for r in f})
+    problems = textprep.validate_config(cfg)
+    if problems:
+        sys.exit("config rejected by the service's own validator: " + "; ".join(problems))
+
+    from transformers import AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(cfg["backbone"])
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    report = {"seed": SEED, "backbone": cfg["backbone"], "device": device,
+              "transformers": __import__("transformers").__version__,
+              "fold_sizes": [len(f) for f in folds], "locked_test_size": len(locked),
+              "window": {k: cfg[k] for k in ("max_len", "stride", "max_windows")}}
+
+    # ---- sweep on fold 0
+    best = (args.lr, args.epochs)
+    if args.stage in ("all", "sweep") and not (args.lr and args.epochs):
+        log("sweep: fold 0 held out")
+        train = folds[1] + folds[2]
+        results = []
+        for lr in LR_GRID:
+            for epochs in EPOCH_GRID:
+                log(f"  lr={lr} epochs={epochs}")
+                _m, logits = train_once(train, folds[0], cfg, tok, lr, epochs, device, textprep)
+                y = [r["label"] for r in folds[0]]
+                p = probs_from(logits, 1.0)
+                score = (pr_auc(y, p) + recall_at_fpr(y, p, FPR_FOR_RECALL)) / 2
+                results.append({"lr": lr, "epochs": epochs, "selection_score": round(score, 4),
+                                "pr_auc": round(pr_auc(y, p), 4),
+                                "recall_at_5pct_fpr": round(recall_at_fpr(y, p, FPR_FOR_RECALL), 4)})
+                log(f"    {results[-1]}")
+        report["sweep"] = results
+        winner = max(results, key=lambda r: r["selection_score"])
+        best = (winner["lr"], winner["epochs"])
+        log(f"sweep winner: lr={best[0]} epochs={best[1]}")
+    report["chosen"] = {"lr": best[0], "epochs": best[1]}
+
+    # ---- 3-fold CV, keeping out-of-fold logits
+    oof_logits, oof_rows = [], []
+    if args.stage in ("all", "cv"):
+        for k in range(3):
+            log(f"cv fold {k}")
+            train = [r for j in range(3) if j != k for r in folds[j]]
+            _m, logits = train_once(train, folds[k], cfg, tok, best[0], best[1], device, textprep)
+            oof_logits.extend(logits)
+            oof_rows.extend(folds[k])
+        (out / "oof_scores.json").write_text(json.dumps(
+            [{"id": r["id"], "label": r["label"], "logit": z}
+             for r, z in zip(oof_rows, oof_logits)], indent=1), encoding="utf-8")
+
+    # ---- calibrate on the out-of-fold scores, never on the locked test
+    y_oof = [r["label"] for r in oof_rows]
+    temperature, nll_fitted, nll_one = fit_temperature(y_oof, oof_logits)
+    p_oof = probs_from(oof_logits, temperature)
+    report["calibration"] = {"temperature": round(temperature, 4),
+                             "oof_nll_before": round(nll_one, 4),
+                             "oof_nll_after": round(nll_fitted, 4),
+                             "oof_ece_before": round(ece(y_oof, probs_from(oof_logits, 1.0)), 4),
+                             "oof_ece_after": round(ece(y_oof, p_oof), 4)}
+
+    got_c = choose_t_c(y_oof, p_oof)
+    got_r = choose_t_r(y_oof, p_oof)
+    if not got_c:
+        log(f"WARNING: no threshold reaches confirm precision {TARGET_CONFIRM_PRECISION} "
+            f"out of fold. Recording the gate failure rather than lowering the target.")
+    if not got_r:
+        log(f"WARNING: no threshold reaches reject NPV {TARGET_REJECT_NPV} out of fold.")
+    t_c = got_c[0] if got_c else 0.99
+    t_r = got_r[0] if got_r else 0.01
+    report["thresholds"] = {
+        "t_c": t_c, "t_r": t_r,
+        "t_c_met_target": bool(got_c), "t_r_met_target": bool(got_r),
+        "oof_confirm_precision_at_t_c": round(got_c[1], 4) if got_c else None,
+        "oof_confirm_n": got_c[2] if got_c else 0,
+        "oof_reject_npv_at_t_r": round(got_r[1], 4) if got_r else None,
+        "oof_reject_n": got_r[2] if got_r else 0,
+    }
+    report["out_of_fold"] = report_block(oof_rows, y_oof, p_oof, t_c, t_r)
+    report["baselines_out_of_fold"] = baselines(oof_rows, y_oof, p_oof, t_c, t_r)
+    log("thresholds " + json.dumps(report["thresholds"]))
+
+    # ---- final model on all three folds
+    cfg.update({"temperature": round(temperature, 6), "t_c": t_c, "t_r": t_r})
+    if args.stage in ("all", "final"):
+        log("final model on all three folds")
+        everything = [r for f in folds for r in f]
+        model, _ = train_once(everything, folds[0][:1], cfg, tok, best[0], best[1], device,
+                              textprep)
+        model.save_pretrained(out)
+        tok.save_pretrained(out)
+        (out / "model_c_config.json").write_text(json.dumps(cfg, indent=1) + "\n",
+                                                 encoding="utf-8")
+        problems = textprep.validate_config(textprep.load_config(out))
+        if problems:
+            sys.exit("the config just written is invalid: " + "; ".join(problems))
+
+        # ---- the locked test, scored once
+        if args.stage in ("all", "test"):
+            log("locked test: scoring once")
+            logits = predict(model, locked, cfg, tok, device, textprep)
+            probs = probs_from(logits, temperature)
+            y = [r["label"] for r in locked]
+            report["locked_test"] = report_block(locked, y, probs, t_c, t_r)
+            report["baselines_locked_test"] = baselines(locked, y, probs, t_c, t_r)
+            (out / "test_predictions.json").write_text(json.dumps(
+                [{"id": r["id"], "threat": r["threat"], "kind": r["kind"], "label": r["label"],
+                  "logit": z, "p": p, "decision": d}
+                 for r, z, p, d in zip(locked, logits, probs, decisions(probs, t_c, t_r))],
+                indent=1), encoding="utf-8")
+
+            gate = report["locked_test"].get("confirm_precision")
+            report["gate_confirm_precision_0_85"] = (
+                "not evaluated" if gate is None else "PASS" if gate >= 0.85 else "FAIL")
+            log(f"gate (locked-test confirm precision >= 0.85): "
+                f"{report['gate_confirm_precision_0_85']} ({gate})")
+
+            # ---- parity fixture: the exact inputs and the scores this machine produced
+            parity = out / "parity"
+            parity.mkdir(exist_ok=True)
+            texts = build_texts(locked, textprep)
+            keep = list(range(0, len(locked), max(1, len(locked) // 200)))[:200]
+            (parity / "parity_cases.json").write_text(json.dumps({
+                "version": cfg["version"], "temperature": cfg["temperature"],
+                "t_c": t_c, "t_r": t_r,
+                "transformers": __import__("transformers").__version__,
+                "note": ("Scores produced on Kaggle. model_c_service/parity_check.py recomputes "
+                         "these on CPU and fails above 1e-3, and also fails on a drift inside "
+                         "1e-3 that moves a decision across t_c or t_r."),
+                "cases": [{"id": locked[i]["id"], "text": texts[i], "logit": logits[i],
+                           "p": probs[i], "decision": decisions(probs, t_c, t_r)[i]}
+                          for i in keep],
+            }, indent=1), encoding="utf-8")
+            log(f"wrote {len(keep)} parity cases")
+
+    # ---- the ablation the plan asks for: the same thing, told the analyzer's score
+    if args.stage in ("all", "ablation"):
+        log("ablation: the analyzer score IS in the input")
+        missing = sum(1 for f in folds for r in f if r.get("analyzer_score") is None)
+        if missing:
+            report["ablation"] = {
+                "skipped": True,
+                "why": (f"{missing} rows have no analyzer_score. The dataset is built from ground "
+                        "truth, not from analyzer output, so there is no real score to show the "
+                        "model. Run the analyzers over the rows first (plan 3a, 'realistic "
+                        "candidates'); inventing a score here would measure leakage from the "
+                        "label, not the value of the score."),
+            }
+            log("ablation skipped: " + report["ablation"]["why"])
+        else:
+            train = folds[1] + folds[2]
+            _m, logits = train_once(train, folds[0], cfg, tok, best[0], best[1], device, textprep,
+                                    include_score=True)
+            y = [r["label"] for r in folds[0]]
+            p = probs_from(logits, 1.0)
+            report["ablation"] = {"skipped": False, "fold0": report_block(folds[0], y, p, t_c, t_r)}
+
+    (out / "final_report.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
+    log(f"wrote {out / 'final_report.json'}")
+    files = sorted(p for p in out.iterdir() if p.is_file())
+    digest = hashlib.sha256()
+    for f in files:
+        digest.update(f.name.encode())
+        digest.update(f.read_bytes())
+    log("artifact sha256 " + digest.hexdigest())
+    print(json.dumps({k: report[k] for k in ("chosen", "calibration", "thresholds")
+                      if k in report}, indent=1))
+
+
+if __name__ == "__main__":
+    main()
