@@ -81,7 +81,7 @@ anything is installed):
 
 ```json
 {"version": "model-c-v1", "backbone": "answerdotai/ModernBERT-base",
- "max_len": 512, "stride": 384, "max_windows": 4,
+ "max_len": 1024, "stride": 768, "max_windows": 4,
  "temperature": 1.0, "t_c": 0.90, "t_r": 0.10,
  "threats": ["command_injection", "..."]}
 ```

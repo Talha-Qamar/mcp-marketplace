@@ -2188,5 +2188,28 @@
   "fedf182b4bb8294623d9cc0a9db4fbae1edf63fb",
   "ff4ff2de9d25453c52dcc7be32680b30700a6012"
  ],
- "b_code_sha256_digest": "d180dace3f62397e3c2248c2ae7fa27d9f18520cb350d6af87b96708b40b1905"
+ "b_code_sha256_digest": "d180dace3f62397e3c2248c2ae7fa27d9f18520cb350d6af87b96708b40b1905",
+ "declared_sources": {
+  "verified": false,
+  "why": "model-a-v12-data and model-b-v83-data return 403 for this account. Re-run with them to replace this block with real keys.",
+  "model_a_v12_huggingface": [
+   "Lakera/gandalf_ignore_instructions",
+   "Lakera/mosscap_prompt_injection",
+   "nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1",
+   "fevziegeyurtsevenler/mcp-tool-poisoning",
+   "msaleme/mcp-tool-poisoning-fixtures"
+  ],
+  "model_a_v12_tool_catalogs_drop_whole_server": [
+   "automatelab/mcp-servers-tool-catalog",
+   "AgenticResourceDiscovery/verified-mcp-tools"
+  ],
+  "model_b_v83": {
+   "dataset": "muhammadtalhaqamar/model-b-v83-data",
+   "rule": "exclude the repos of every row with source == 'mcp_hardneg' (123 rows)"
+  },
+  "available_to_model_c": [
+   "CVEfixes (Zenodo, CC-BY-4.0)",
+   "CrossVul"
+  ]
+ }
 }

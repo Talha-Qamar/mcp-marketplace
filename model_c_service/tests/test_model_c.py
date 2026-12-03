@@ -412,5 +412,62 @@ class TestManualChecks(unittest.TestCase):
         self.assertIn("src/big.py", out["recommendation"]["rationale"])
 
 
+class TestConfirmedFindingWithCoverageGap(unittest.TestCase):
+    """The case Talha asked to be pinned (handoff/MODEL_C_BRIEF.md, answer 4, 2026-12-03).
+
+    Precedence is reject > uncertain > approve. A confirmed finding at severity >= medium means
+    reject even when an id-less REVIEW reason such as insufficient_coverage is also present: the
+    coverage gap rules out approve, it does not soften a confirmed finding. The rationale must
+    still list the coverage reason, so the reviewer sees both why it was rejected and what was
+    never examined.
+    """
+
+    def test_decision_is_reject_not_uncertain(self):
+        r = model_c.recommend([pf(1, "confirm", 0.93, "medium")], idless_review=True)
+        self.assertEqual(r["decision"], "reject")
+
+    def test_high_severity_too(self):
+        r = model_c.recommend([pf(1, "confirm", 0.97, "high")], idless_review=True)
+        self.assertEqual(r["decision"], "reject")
+
+    def test_rationale_lists_the_coverage_reason_as_well(self):
+        r = model_c.recommend([pf(1, "confirm", 0.93, "high")], idless_review=True,
+                              manual_checks=["only 3 of 40 files analysed (insufficient_coverage)"])
+        self.assertIn("insufficient_coverage", r["rationale"])
+        self.assertIn("confirm", r["rationale"])
+
+    def test_only_the_confirmed_finding_is_cited(self):
+        r = model_c.recommend([pf(1, "confirm", 0.93, "high"), pf(2, "reject", 0.01)],
+                              idless_review=True)
+        self.assertEqual(r["cited_finding_ids"], [fid(1)])
+
+    def test_confirmed_low_severity_plus_gap_is_uncertain(self):
+        """Severity >= medium is the bar; a confirmed low finding does not reach it."""
+        r = model_c.recommend([pf(1, "confirm", 0.93, "low")], idless_review=True)
+        self.assertEqual(r["decision"], "uncertain")
+
+    def test_precedence_end_to_end_through_the_service(self):
+        _, _, analyze = serve.make_handlers(model_c.StubScorer())
+        bundle = dict(BUNDLE, coverage={"tool_discovery": "partial", "notes": [],
+                                        "skipped_code": [{"path": "src/big.py", "reason": "too large"}]})
+        ctx = {"verdict": "REVIEW",
+               "reasons": [{"rule": "score_threshold", "verdict": "REVIEW",
+                            "message": "over review threshold", "finding_ids": [fid(1)]},
+                           {"rule": "insufficient_coverage", "verdict": "REVIEW",
+                            "message": "only 3 of 40 files analysed", "finding_ids": []}],
+               "findings": [finding(1, severity="high")]}
+        # Force a confirm without depending on the stub's arbitrary probability.
+        m = model_c.StubScorer()
+        m.score = lambda texts: [0.99] * len(texts)
+        _, _, analyze = serve.make_handlers(m)
+        out = analyze(bundle, ctx)
+        rec = out["recommendation"]
+        self.assertEqual(rec["decision"], "reject")
+        self.assertEqual(rec["per_finding"][0]["decision"], "confirm")
+        self.assertIn("insufficient_coverage", rec["rationale"])
+        self.assertIn("src/big.py", rec["rationale"])
+        self.assertEqual(out["findings"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

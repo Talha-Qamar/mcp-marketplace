@@ -79,9 +79,13 @@ that crosses one of them, even within the 1e-3 tolerance.
 - **PMA coverage is expected to be thin.** The plan's fallback is explicit: if the preference-
   manipulation data does not come together in time, Model C returns `uncertain` for PMA and the
   report says so rather than reporting a number from a handful of examples.
-- **Windowed evidence.** Long handlers are scored over at most `max_windows` windows (4 in
-  training), pooled by max. Evidence past that is not read; the window layout is shared with
-  training via `textprep.windows` so this is at least consistent.
+- **Windowed evidence.** Long handlers are scored over at most 4 windows of 1024 tokens
+  (stride 768), pooled by max. Measured on Model B's functions: 95.5% fit in a single 1024-token
+  window and 1024x4 covers over 99%, so truncation affects well under 1% of code evidence.
+  Evidence past that is not read. The window layout is shared with training via `textprep.windows`,
+  and `max_len`/`stride` are recorded in `model_c_config.json` and in the parity fixture, so serving
+  cannot silently drift from training. A CodeBERT fallback would revert to 512/384 (its position
+  embeddings stop at 512) and lose that margin.
 - **Comment stripping is best-effort for TS/JS.** Unlike Model B this service does not shell out to
   the TypeScript compiler, so a file that defeats the scanner keeps its comments and the row is
   recorded as not stripped rather than silently mangled.

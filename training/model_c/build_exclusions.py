@@ -32,6 +32,36 @@ A_GROUP, A_GENERATOR, A_SOURCE = "group", "generator", "source"
 B_REPO, B_GHSA, B_SHA, B_URL = "repo", "ghsa", "code_sha256", "provenance_url"
 
 
+# Model A v1.2 and Model B v8.3 draw on sources that are not in the three datasets this script
+# reads. Talha listed them in handoff/MODEL_C_BRIEF.md (2026-12-03); until model-a-v12-data and
+# model-b-v83-data are shared, they can be honoured by name but not checked row by row.
+DECLARED_SOURCES = {
+    "verified": False,
+    "why": ("model-a-v12-data and model-b-v83-data return 403 for this account. Re-run with them "
+            "to replace this block with real keys."),
+    "model_a_v12_huggingface": [
+        "Lakera/gandalf_ignore_instructions",
+        "Lakera/mosscap_prompt_injection",
+        "nvidia/Nemotron-RL-Agentic-Indirect-Prompt-Injection-v1",
+        "fevziegeyurtsevenler/mcp-tool-poisoning",
+        "msaleme/mcp-tool-poisoning-fixtures",
+    ],
+    # Catalogs, not row sets: a server listed in either is barred from C's benign text harvest
+    # entirely, not merely the rows that match. Matching rows would let the same server back in
+    # under a different description, which is the leak the group-split rule exists to stop.
+    "model_a_v12_tool_catalogs_drop_whole_server": [
+        "automatelab/mcp-servers-tool-catalog",
+        "AgenticResourceDiscovery/verified-mcp-tools",
+    ],
+    "model_b_v83": {
+        "dataset": "muhammadtalhaqamar/model-b-v83-data",
+        "rule": "exclude the repos of every row with source == 'mcp_hardneg' (123 rows)",
+    },
+    # Explicitly left free for Model C by the brief: Model B uses neither.
+    "available_to_model_c": ["CVEfixes (Zenodo, CC-BY-4.0)", "CrossVul"],
+}
+
+
 def read_jsonl_dir(root):
     """(split, row) for every .jsonl in a dataset folder. Data only: nothing here is imported."""
     root = Path(root)
@@ -142,6 +172,11 @@ def main():
         "b_code_sha256_digest": hashlib.sha256(
             "\n".join(sorted(b_sha)).encode()).hexdigest(),
     }
+
+    # Sources named in handoff/MODEL_C_BRIEF.md that are NOT derivable from the three datasets
+    # above: recorded so the exclusion is auditable even though it cannot yet be checked row by
+    # row. build_c_dataset.py must refuse to run while declared_sources.verified is false.
+    index["declared_sources"] = DECLARED_SOURCES
 
     out = Path(a.out)
     out.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

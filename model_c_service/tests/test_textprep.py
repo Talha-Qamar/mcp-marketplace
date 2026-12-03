@@ -352,7 +352,19 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(textprep.validate_config(self.good(temperature=1)), [])
 
     def test_stride_larger_than_max_len_rejected(self):
-        self.assertTrue(any("stride" in p for p in textprep.validate_config(self.good(stride=600))))
+        """Stated relative to max_len, not as a literal: a change to the default window size must
+        not quietly turn this case valid (it did when max_len went 512 -> 1024)."""
+        bad = self.good(max_len=512, stride=513)
+        self.assertTrue(any("stride" in p for p in textprep.validate_config(bad)))
+
+    def test_default_window_matches_the_brief(self):
+        """handoff/MODEL_C_BRIEF.md: 1024 / stride 768 / max 4 for ModernBERT."""
+        cfg = textprep.DEFAULT_CONFIG
+        self.assertEqual((cfg["max_len"], cfg["stride"], cfg["max_windows"]), (1024, 768, 4))
+
+    def test_stride_equal_to_max_len_is_allowed(self):
+        """Non-overlapping windows are a legitimate choice, just not the one we use."""
+        self.assertEqual(textprep.validate_config(self.good(max_len=512, stride=512)), [])
 
     def test_thresholds_must_be_ordered(self):
         self.assertTrue(any("thresholds" in p for p in textprep.validate_config(self.good(t_c=0.1, t_r=0.9))))

@@ -44,7 +44,10 @@ CONFIG_NAME = "model_c_config.json"
 #: Every key a released model_c_config.json must carry, with the type it must have.
 #: version     model version string, e.g. "model-c-v1"
 #: backbone    HF id the weights were fine-tuned from (answerdotai/ModernBERT-base)
-#: max_len     tokens per window
+#: max_len     tokens per window. 1024 for ModernBERT: on Model B's functions 85.7% fit in one
+#:             512 window but 95.5% fit in one 1024 window, and 1024x4 covers over 99%. 2048 adds
+#:             little (98.8% in one window) and costs T4 memory. The CodeBERT fallback keeps
+#:             512/384 -- its position embeddings stop at 512.
 #: stride      window step; stride < max_len means windows overlap
 #: max_windows windows scored per example (training used 4; serving may raise it)
 #: temperature temperature-scaling divisor fitted on out-of-fold logits (1.0 = uncalibrated)
@@ -66,8 +69,8 @@ CONFIG_FIELDS = {
 DEFAULT_CONFIG = {
     "version": "model-c-v1",
     "backbone": "answerdotai/ModernBERT-base",
-    "max_len": 512,
-    "stride": 384,
+    "max_len": 1024,
+    "stride": 768,
     "max_windows": 4,
     "temperature": 1.0,
     "t_c": 0.90,
