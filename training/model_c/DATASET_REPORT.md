@@ -16,8 +16,8 @@ produced each one is given beside it.
 | Exclusion index | **done** — all five A and B datasets, `declared_sources.verified: true` |
 | Advisory index | **done** — 1,915 advisories, `raw/ghsa_index.jsonl` (see §3.4) |
 | Advisory code pairs | **running** — resolving each advisory to its fix commit |
-| Hard-negative labelling | **built, not yet run** — `taint_label.py`, waits on the tools harvest |
-| Benign tool descriptions and sink functions | **running** |
+| Hard-negative labelling | **done (pass 1)** — 2,790 usable of 3,306; 480 excluded as reachable && unsanitized |
+| Benign tool descriptions and sink functions | **pass 1 done** — 1,909 descriptions, 3,306 sink functions; hash-ordered pass 2 running |
 | Folds, balance, `data/` | **waiting on the two harvests only** |
 
 ### The blocker that is now closed, and what it turned out to be
@@ -385,15 +385,58 @@ problems in them, so that assumption is weak, and labelling a genuine `os.system
 safe would teach Model C to approve what it exists to catch. So the project's analyzers are asked
 instead, and the answer splits three ways:
 
-| verdict | label | what it means |
-|---|---|---|
-| `not_reachable` | 0 | tool input never reaches the sink: literal arguments, a parameterized query, a helper nothing calls. A true false positive, and the most useful kind — a lexical scanner still flags it. |
-| `sanitized` | 0 | it reaches the sink through `shlex.quote`, `execFile` with an array and `shell: false`, or `path.resolve` plus a containment check. A harder negative still. |
-| `reachable_unsanitized` | **none** | it looks genuinely exploitable. **Excluded, not labelled either way.** Calling it 0 teaches approval of real vulnerabilities; calling it 1 asserts a vulnerability nobody has confirmed. |
+Measured on the 3,306 functions the first pass harvested:
 
-The size of that third group is a result in its own right, and `RESULTS_model_c_v1.md` should quote
-it: it is the share of published MCP servers where an analyzer's claim appears to be **true**. The
-builder will not accept unmeasured negatives at all without `--allow-unmeasured-negatives`, which
+| verdict | n | share | label | what it means |
+|---|---|---|---|---|
+| `not_reachable` | 2,776 | 84.0% | 0 | tool input never reaches the sink: literal arguments, a parameterized query, a helper nothing calls. A true false positive, and the most useful kind — a lexical scanner still flags it. |
+| `sanitized` | 14 | 0.4% | 0 | it reaches the sink through `shlex.quote`, `execFile` with an array and `shell: false`, or `path.resolve` plus a containment check. |
+| `reachable_unsanitized` | **480** | **14.5%** | **none** | tool input reaches the sink with no sanitizer on the path. **Excluded, not labelled either way.** |
+| `unknown` | 36 | 1.1% | none | the file was not in the cache, or the function could not be located in it. |
+| `error` | 0 | 0.0% | none | the analyzer refused; a parse failure is not a clean bill of health. |
+
+**2,790 usable hard negatives of 3,306.** The assumption this replaced was not a theoretical worry:
+without the measurement, all 480 of that third group would have been labelled "safe false alarm", so
+roughly **one row in seven** would have taught Model C to approve a finding the project's own
+analyzer considers actionable.
+
+**What those 480 are, stated precisely.** They are *not* 480 confirmed vulnerabilities, and calling
+them that would be the same kind of guess in the other direction. Of the 671 hits inside them, **664
+are MEDIUM severity and only 4 are HIGH**, and the sinks are dominated by file paths and URLs:
+
+| sink | hits |
+|---|---|
+| `pathlib.Path` | 274 |
+| `open` | 66 |
+| `fs.readFileSync` | 55 |
+| `urllib.request.urlopen` | 39 |
+| `urllib.request.Request` | 27 |
+| `fetch` | 24 |
+
+`Path(arg)` or `fs.statSync(arg)` in a file tool whose documented job is reading a path the caller
+gives it is ambiguous by nature. Whether it is traversal depends on a containment check the analyzer
+may not recognise, on whether the server is sandboxed, or on unrestricted access being the point.
+What the measurement establishes is narrow and still decisive: **nothing here supports calling them
+false positives**, which is all that was needed.
+
+**They are kept, not deleted.** Every one stays in `mcp_benign_labelled*.jsonl` with `label: null`
+and its verdict, because this is exactly the population Model C exists to triage — the ambiguous
+middle a reviewer actually faces. `RESULTS_model_c_v1.md` should score Model C against them as an
+*unlabelled* set and report what share it confirms versus rejects. That measures the plan's
+"disagreement rate with the source analyzer" on real analyzer findings without anyone having to
+assert ground truth.
+
+By language the exploitable share is 12.2% of Python (336/2,763), 32.3% of JavaScript (135/418) and
+7.2% of TypeScript (9/125). The JavaScript figure is concentrated rather than systematic — 21 of
+those 135 come from one repository and 15 from another — so it reflects a few permissive servers,
+not a difference between the two analyzers.
+
+Only 14 rows were *sanitized*, against 2,058 that mention a sanitizer somewhere in the file. The
+file-level signal the harvest records is therefore a poor proxy, and the path-level answer is the
+interesting one: safety in these servers comes overwhelmingly from **not passing tool input to the
+sink at all**, not from cleaning it on the way.
+
+The builder will not accept unmeasured negatives without `--allow-unmeasured-negatives`, which
 records `hard_negatives_measured: false` in `MANIFEST.json`.
 
 **Whole files are analysed, not functions, and that was learned the hard way.** Both analyzers
