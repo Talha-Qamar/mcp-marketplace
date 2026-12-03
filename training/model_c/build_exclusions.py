@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the exclusion index: everything Model C's data must be disjoint from.
 
-  python build_exclusions.py <model_a_v1_dir> <model_a_v11_dir> <model_b_v8_dir> [-o exclusions.json]
+  python build_exclusions.py --model-a <dir> [<dir> ...] --model-b <dir> [<dir> ...]
 
 Anti-bias rule 2 (handoff/FINAL1_PLAN.md section 3) says Model C's training data must be disjoint
 from Model A's **and** Model B's training *and* test data, deduplicated by repo URL, commit SHA,
@@ -100,10 +100,13 @@ def commit_from_url(url):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("model_a_v1")
-    ap.add_argument("model_a_v11")
-    ap.add_argument("model_b_v8")
+    ap = argparse.ArgumentParser(
+        description="Build the exclusion index from every Model A and Model B dataset available.")
+    # Any number of each, because the list grew: v1 and v1.1 at first, then v1.2 and v8.3 when
+    # Talha shared them. Fixed positional slots would have meant editing this file every time a
+    # version landed, and the version that gets forgotten is the one that breaks the claim.
+    ap.add_argument("--model-a", nargs="+", required=True, metavar="DIR")
+    ap.add_argument("--model-b", nargs="+", required=True, metavar="DIR")
     ap.add_argument("-o", "--out", default=str(Path(__file__).resolve().parent / "exclusions.json"))
     ap.add_argument("--code-hashes", default=None,
                     help="also write the full code_sha256 list here (large; not committed)")
@@ -111,7 +114,7 @@ def main():
 
     a_groups, a_repos, a_generators, a_sources = set(), set(), Counter(), Counter()
     a_rows = Counter()
-    for root in (a.model_a_v1, a.model_a_v11):
+    for root in a.model_a:
         for split, r in read_jsonl_dir(root):
             a_rows[split] += 1
             g = r.get(A_GROUP)
@@ -126,29 +129,38 @@ def main():
                 a_sources[r[A_SOURCE]] += 1
 
     b_repos, b_ghsa, b_sha, b_commits = set(), set(), set(), set()
-    b_rows, b_langs = Counter(), Counter()
-    for split, r in read_jsonl_dir(a.model_b_v8):
-        b_rows[split] += 1
-        if r.get(B_REPO) and r[B_REPO] != "synthetic":
-            b_repos.add(r[B_REPO])
-        if r.get(B_GHSA):
-            b_ghsa.add(r[B_GHSA])
-        if r.get(B_SHA):
-            b_sha.add(r[B_SHA])
-        c = commit_from_url(r.get(B_URL))
-        if c:
-            b_commits.add(c)
-        if r.get("language"):
-            b_langs[r["language"]] += 1
+    b_rows, b_langs, b_sources = Counter(), Counter(), Counter()
+    # The MCP hard negatives are the rows that mattered most here: 123 of them across 17
+    # repositories, and they exist only in v8.3. They are MCP servers, which is exactly what Model
+    # C's own benign harvest draws from, so without them the benign set could have re-used
+    # repositories Model B had already trained on and nothing would have shown it.
+    b_hardneg_repos = set()
+    for root in a.model_b:
+        for split, r in read_jsonl_dir(root):
+            b_rows[split] += 1
+            if r.get("source"):
+                b_sources[r["source"]] += 1
+            if r.get(B_REPO) and r[B_REPO] != "synthetic":
+                b_repos.add(r[B_REPO])
+                if r.get("source") == "mcp_hardneg":
+                    b_hardneg_repos.add(r[B_REPO])
+            if r.get(B_GHSA):
+                b_ghsa.add(r[B_GHSA])
+            if r.get(B_SHA):
+                b_sha.add(r[B_SHA])
+            c = commit_from_url(r.get(B_URL))
+            if c:
+                b_commits.add(c)
+            if r.get("language"):
+                b_langs[r["language"]] += 1
 
     index = {
         "note": ("Keys Model C's dataset must not reuse. Produced by build_exclusions.py from "
                  "Model A v1 + v1.1 and Model B v8.2. Keys only -- no code, no descriptions."),
         "rule": "handoff/FINAL1_PLAN.md section 3, anti-bias rules 2 and 3",
         "built_from": {
-            "model_a_v1": str(Path(a.model_a_v1).name),
-            "model_a_v11": str(Path(a.model_a_v11).name),
-            "model_b_v8": str(Path(a.model_b_v8).name),
+            "model_a": [Path(d).name for d in a.model_a],
+            "model_b": [Path(d).name for d in a.model_b],
         },
         "counts": {
             "model_a_rows": dict(sorted(a_rows.items())),
@@ -157,7 +169,10 @@ def main():
             "a_groups": len(a_groups), "a_repos": len(a_repos),
             "b_repos": len(b_repos), "b_ghsa": len(b_ghsa),
             "b_code_sha256": len(b_sha), "b_commits": len(b_commits),
+            "b_mcp_hardneg_repos": len(b_hardneg_repos),
         },
+        "b_sources": dict(b_sources.most_common()),
+        "b_mcp_hardneg_repos": sorted(b_hardneg_repos),
         # Rule 3: text from any of these generators is barred, whatever its source.
         "a_generators": sorted(a_generators),
         "a_generator_rows": dict(a_generators.most_common()),
@@ -173,10 +188,30 @@ def main():
             "\n".join(sorted(b_sha)).encode()).hexdigest(),
     }
 
-    # Sources named in handoff/MODEL_C_BRIEF.md that are NOT derivable from the three datasets
-    # above: recorded so the exclusion is auditable even though it cannot yet be checked row by
-    # row. build_c_dataset.py must refuse to run while declared_sources.verified is false.
-    index["declared_sources"] = DECLARED_SOURCES
+    # Sources named in handoff/MODEL_C_BRIEF.md. `verified` means the rows of A v1.2 and B v8.3 are
+    # in the index above, checked key by key, rather than honoured by name. build_c_dataset.py
+    # refuses to run while it is false.
+    declared = dict(DECLARED_SOURCES)
+    names = [Path(d).name.lower().replace("_", "-") for d in a.model_a + a.model_b]
+    has_a12 = any("v12" in n or "v1.2" in n for n in names)
+    has_b83 = any("v83" in n or "v8.3" in n for n in names)
+    declared["verified"] = bool(has_a12 and has_b83 and b_hardneg_repos)
+    if declared["verified"]:
+        declared["why"] = (
+            f"model-a-v12-data and model-b-v83-data are both in this index: "
+            f"{len(a_repos)} A repositories, {len(b_repos)} B repositories, {len(b_ghsa)} "
+            f"advisories, {len(b_sha)} code hashes, and the {len(b_hardneg_repos)} MCP "
+            f"hard-negative repositories from v8.3's {b_sources.get('mcp_hardneg', 0)} "
+            "mcp_hardneg rows. The two tool catalogs are checked separately, by key, in "
+            "raw/catalog_exclusions.json.")
+    else:
+        missing = [n for n, ok in (("model-a-v12-data", has_a12),
+                                   ("model-b-v83-data", has_b83)) if not ok]
+        if has_b83 and not b_hardneg_repos:
+            missing.append("v8.3 was supplied but has no mcp_hardneg rows")
+        declared["why"] = ("not checked row by row: " + ", ".join(missing)
+                           + ". Re-run with those directories to replace this block.")
+    index["declared_sources"] = declared
 
     out = Path(a.out)
     out.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -194,6 +229,9 @@ def main():
     print(f"  {len(b_ghsa):>6} advisories already used by Model B")
     print(f"  {len(b_sha):>6} code hashes")
     print(f"  text from generators: {', '.join(sorted(a_generators)) or '(none found)'}")
+    print(f"  {len(b_hardneg_repos):>6} MCP hard-negative repos from Model B v8.3")
+    print(f"\ndeclared_sources.verified = {index['declared_sources']['verified']}")
+    print("  " + index["declared_sources"]["why"])
 
 
 if __name__ == "__main__":
