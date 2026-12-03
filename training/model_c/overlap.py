@@ -43,8 +43,10 @@ WORD = re.compile(r"[A-Za-z0-9_]+")
 WS = re.compile(r"\s+")
 HEX40 = re.compile(r"\b[0-9a-f]{40}\b")
 
-# Fields that may carry the text or code of a row, in the order they are preferred.
-TEXT_FIELDS = ("model_code", "normalized_code", "code", "text")
+# Fields that may carry the text or code of a row, in the order they are preferred. The first four
+# are Model A's and Model B's spellings; `evidence` is Model C's own, so a C row built by
+# build_c_dataset.py is checked on the same text the model will be shown.
+TEXT_FIELDS = ("model_code", "normalized_code", "code", "text", "evidence")
 REPO_FIELDS = ("repo", "repo_url", "group")
 COMMIT_FIELDS = ("commit", "commit_sha")
 URL_FIELDS = ("provenance_url", "url", "html_url")

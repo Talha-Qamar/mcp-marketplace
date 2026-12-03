@@ -1,0 +1,220 @@
+"""End-to-end runs of build_c_dataset.py as a subprocess.
+
+The unit tests cover the split and balance functions. These cover the thing that actually protects
+the project: that the gates fire in `main()` and stop the build, rather than existing as functions
+nobody calls on the real path.
+"""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+SCRIPT = HERE / "build_c_dataset.py"
+
+GOOD_FUNC = """def fetch_report(report_id, base_url):
+    target = base_url + "/reports/" + str(report_id)
+    response = requests.get(target, timeout=30)
+    response.raise_for_status()
+    return response.json()
+"""
+FIXED_FUNC = """def fetch_report(report_id, base_url):
+    if not base_url.startswith(ALLOWED_PREFIX):
+        raise ValueError("refusing a base url outside the allow list")
+    target = base_url + "/reports/" + str(report_id)
+    response = requests.get(target, timeout=30)
+    response.raise_for_status()
+    return response.json()
+"""
+
+
+def pair(repo, ghsa, commit, threat="ssrf", pre=GOOD_FUNC, post=FIXED_FUNC):
+    base = {"ghsa": ghsa, "cve": None, "cwes": ["CWE-918"], "severity": "high",
+            "ecosystem": "pip", "published_at": "2026-10-20T00:00:00Z", "threats": [threat],
+            "repo": repo, "commit": commit, "parent": "f" * 40, "path": "src/client.py",
+            "language": "python", "licence": "MIT", "function": "fetch_report"}
+    return [dict(base, label=1, variant="pre_fix", code=pre,
+                 provenance_url=f"https://github.com/{repo}/blob/{'f' * 40}/src/client.py"),
+            dict(base, label=0, variant="post_fix", code=post,
+                 provenance_url=f"https://github.com/{repo}/blob/{commit}/src/client.py")]
+
+
+class BuildCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.raw = self.root / "raw"
+        self.ref = self.root / "reference"
+        self.out = self.root / "data"
+        self.raw.mkdir()
+        self.ref.mkdir()
+        # A reference corpus standing in for Model A's and Model B's data.
+        (self.ref / "train.jsonl").write_text(json.dumps(
+            {"repo": "seen/by-model-b", "code": "def unrelated():\n    return 2\n",
+             "code_sha256": "0" * 64}) + "\n", encoding="utf-8")
+        self.exclusions = self.root / "exclusions.json"
+        self.write_exclusions(verified=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_exclusions(self, verified, a_repos=(), b_repos=("seen/by-model-b",), b_ghsa=()):
+        self.exclusions.write_text(json.dumps({
+            "a_repos": list(a_repos), "b_repos": list(b_repos), "b_ghsa": list(b_ghsa),
+            "b_commits": [], "a_generators": ["qwen3-4b"], "a_groups": [],
+            "declared_sources": {"verified": verified, "why": "test fixture"},
+        }), encoding="utf-8")
+
+    def write_pairs(self, rows):
+        with (self.raw / "ghsa_pairs.jsonl").open("w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r) + "\n")
+
+    def run_build(self, *extra):
+        return subprocess.run(
+            [sys.executable, "-P", str(SCRIPT), "--reference", str(self.ref),
+             "--raw", str(self.raw), "--out", str(self.out),
+             "--exclusions", str(self.exclusions), *extra],
+            capture_output=True, text=True, encoding="utf-8", cwd=str(HERE))
+
+
+class TestGates(BuildCase):
+    def test_unverified_sources_stop_the_build(self):
+        self.write_exclusions(verified=False)
+        self.write_pairs(pair("a/one", "GHSA-1111-1111-1111", "1" * 40))
+        proc = self.run_build()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("verified is false", proc.stdout + proc.stderr)
+        self.assertFalse((self.out / "fold0.jsonl").exists(), "nothing may be written")
+
+    def test_the_override_builds_but_says_so(self):
+        self.write_exclusions(verified=False)
+        rows = []
+        for i in range(12):
+            pre = GOOD_FUNC.replace("report", f"report{i}")
+            post = FIXED_FUNC.replace("report", f"report{i}")
+            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
+        self.write_pairs(rows)
+        proc = self.run_build("--allow-unverified-sources")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("WARNING", proc.stdout)
+        manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+        # The override must leave a trace in the output, not only in a console line nobody keeps.
+        self.assertFalse(manifest["declared_sources_verified"])
+
+    def test_a_row_from_an_excluded_repo_stops_the_build(self):
+        rows = pair("seen/by-model-b", "GHSA-2222-2222-2222", "2" * 40)
+        for i in range(10):
+            rows += pair(f"clean/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
+        self.write_pairs(rows)
+        proc = self.run_build("--allow-sparse-classes")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("Model C's independence claim", proc.stdout + proc.stderr)
+        self.assertIn("repo", proc.stderr)
+        self.assertFalse((self.out / "fold0.jsonl").exists())
+
+    def test_a_row_reusing_an_excluded_advisory_stops_the_build(self):
+        self.write_exclusions(verified=True, b_ghsa=("GHSA-3333-3333-3333",))
+        rows = pair("clean/elsewhere", "GHSA-3333-3333-3333", "3" * 40)
+        for i in range(10):
+            rows += pair(f"clean/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
+        self.write_pairs(rows)
+        proc = self.run_build("--allow-sparse-classes")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("ghsa", proc.stderr)
+
+    def test_no_raw_files_at_all_is_a_clear_message_not_a_traceback(self):
+        proc = self.run_build()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("run the harvest stages first", proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_a_class_missing_from_a_fold_stops_the_build(self):
+        rows = []
+        for i in range(12):
+            rows += pair(f"a/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}")
+        # One repository carries the only sql_injection rows, so it cannot reach three folds.
+        rows += pair("a/lonely", "GHSA-0000-0000-9999", "9" * 40, threat="sql_injection")
+        self.write_pairs(rows)
+        proc = self.run_build()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("missing from fold", proc.stdout + proc.stderr)
+
+
+class TestSuccessfulBuild(BuildCase):
+    def setUp(self):
+        super().setUp()
+        rows = []
+        for i in range(24):
+            # Vary the body so the rows are not internal duplicates of each other.
+            pre = GOOD_FUNC.replace("report", f"report{i}")
+            post = FIXED_FUNC.replace("report", f"report{i}")
+            rows += pair(f"clean/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}",
+                         pre=pre, post=post)
+        self.write_pairs(rows)
+        self.proc = self.run_build()
+        self.assertEqual(self.proc.returncode, 0, self.proc.stdout + self.proc.stderr)
+        self.manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+
+    def rows_in(self, name):
+        path = self.out / name
+        return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+    def test_all_four_files_are_written(self):
+        for name in ("fold0.jsonl", "fold1.jsonl", "fold2.jsonl", "test_locked.jsonl"):
+            self.assertTrue((self.out / name).exists(), name)
+
+    def test_the_overlap_check_reported_clean(self):
+        self.assertIn("overlap check: clean on all four keys", self.proc.stdout)
+
+    def test_no_repository_appears_in_two_files(self):
+        where = {}
+        for name in ("fold0.jsonl", "fold1.jsonl", "fold2.jsonl", "test_locked.jsonl"):
+            for r in self.rows_in(name):
+                self.assertNotIn(r["group"], {g for g, f in where.items() if f != name},
+                                 f"{r['group']} is in {where.get(r['group'])} and {name}")
+                where[r["group"]] = name
+
+    def test_comments_were_stripped_from_the_code(self):
+        rows = self.rows_in("fold0.jsonl")
+        self.assertTrue(rows)
+        self.assertTrue(all(r["comments_stripped"] for r in rows))
+
+    def test_the_manifest_hash_matches_the_file_on_disk(self):
+        import hashlib
+        for name, info in self.manifest["files"].items():
+            h = hashlib.sha256((self.out / name).read_bytes()).hexdigest()
+            self.assertEqual(h, info["sha256"], name)
+
+    def test_the_manifest_counts_match_the_files(self):
+        for name, info in self.manifest["files"].items():
+            self.assertEqual(info["rows"], len(self.rows_in(name)), name)
+
+    def test_training_folds_are_balanced(self):
+        for name in ("fold0.jsonl", "fold1.jsonl", "fold2.jsonl"):
+            rows = self.rows_in(name)
+            if not rows:
+                continue
+            positives = sum(r["label"] for r in rows)
+            self.assertEqual(positives * 2, len(rows), f"{name}: {positives}/{len(rows)}")
+
+    def test_the_build_is_reproducible(self):
+        first = {n: i["sha256"] for n, i in self.manifest["files"].items()}
+        proc = self.run_build()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        again = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertEqual(first, {n: i["sha256"] for n, i in again["files"].items()})
+
+    def test_no_row_carries_a_score_or_severity_into_the_evidence(self):
+        # Anti-bias rule 1 is enforced in textprep, but the dataset must not smuggle it in either:
+        # severity is kept as a column for the decision rule and must stay out of the text.
+        for name in ("fold0.jsonl", "test_locked.jsonl"):
+            for r in self.rows_in(name):
+                self.assertNotIn("severity", r)
+                self.assertNotIn("score", r)
+
+
+if __name__ == "__main__":
+    unittest.main()

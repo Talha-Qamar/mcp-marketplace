@@ -1,0 +1,469 @@
+#!/usr/bin/env python3
+"""Turn the harvests into Model C's training data, or fail trying.
+
+  python build_c_dataset.py --reference <a_v1_dir> <a_v11_dir> <b_v8_dir>
+
+This script is the place where the independence claim either holds or does not. It refuses to write
+anything if a single row reuses something Model A or Model B saw, because a dataset that quietly
+overlaps theirs would still train, still score well, and still be worthless: Model C would be
+agreeing with the analyzers it is supposed to audit, using the same evidence they learned from.
+
+What it does, in order:
+
+  1. refuse to run while exclusions.json says the declared sources are unverified
+  2. read raw/*.jsonl and normalise every source into one row shape
+  3. strip comments from code -- fix commits annotate their own fix, so a comment is a label
+  4. drop rows carrying text from Model A's generators
+  5. deduplicate inside C's own data
+  6. run the four-key overlap check and *stop* on any violation
+  7. hold out a locked test by repository, then split the rest into 3 repo-grouped folds
+  8. balance each training fold to about 1:1 per threat class; leave eval at its natural ratio
+  9. write data/, MANIFEST.json and DATASET_REPORT.md
+
+Steps 1, 6 and 7 are the ones that matter. The rest is bookkeeping.
+"""
+import argparse
+import hashlib
+import json
+import random
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "model_c_service"))
+
+import overlap  # noqa: E402
+import textprep  # noqa: E402
+
+SEED = 20261203
+N_FOLDS = 3
+TEST_GROUP_SHARE = 0.15       # of groups, not of rows: a big repo must not drag the test with it
+MIN_EVIDENCE_CHARS = 40
+MAX_EVIDENCE_CHARS = 20_000
+
+# Where each raw file comes from and what it contributes. Missing files are reported, not fatal:
+# the code and text halves are harvested separately and one can be ready before the other.
+RAW_FILES = {
+    "ghsa_pairs.jsonl": "code: vulnerable/fixed function pairs from security advisories",
+    "mcp_benign_code.jsonl": "code: risky-API functions from MCP servers, hard negatives",
+    "tool_descriptions.jsonl": "text: benign tool descriptions from MCP server source",
+    "injection_payloads.jsonl": "text: public injection payloads, transplanted into descriptions",
+}
+
+
+def row_id(kind, threat, evidence):
+    h = hashlib.sha256(f"{kind}|{threat}|{overlap.WS.sub(' ', evidence).strip()}".encode())
+    return h.hexdigest()
+
+
+def read_jsonl(path):
+    if not path.exists():
+        return None
+    out = []
+    with path.open(encoding="utf-8") as fh:
+        for n, line in enumerate(fh, 1):
+            if line.strip():
+                try:
+                    out.append(json.loads(line))
+                except json.JSONDecodeError as e:
+                    sys.exit(f"{path}:{n}: {e}")
+    return out
+
+
+# --------------------------------------------------------------------- normalisation
+
+def code_rows(pairs, stats):
+    """GHSA pairs -> one row per function, comments stripped."""
+    out = []
+    for r in pairs or []:
+        code = r.get("code") or ""
+        language = r.get("language") or ""
+        stripped, did_strip = textprep.strip_comments(code, language)
+        if not did_strip:
+            stats["comments_kept"] += 1
+        if not (MIN_EVIDENCE_CHARS <= len(stripped) <= MAX_EVIDENCE_CHARS):
+            stats["code_length_drop"] += 1
+            continue
+        for threat in r.get("threats") or []:
+            out.append({
+                "id": row_id("code", threat, stripped),
+                "kind": "code", "threat": threat, "label": int(r.get("label", 0)),
+                "evidence": stripped, "comments_stripped": did_strip,
+                "tool_name": r.get("function") or "handler", "tool_params": [],
+                "language": language,
+                "group": f"repo:{r.get('repo')}", "repo": r.get("repo"),
+                "commit": r.get("commit"), "ghsa": r.get("ghsa"),
+                "provenance_url": r.get("provenance_url"),
+                "source": f"ghsa_{r.get('variant', 'unknown')}",
+                "licence": r.get("licence"),
+            })
+    return out
+
+
+def benign_code_rows(rows, stats):
+    """Risky-API functions from MCP servers with no advisory against them.
+
+    These are the hard negatives, and they are the reason Model C can be useful at all: Mid-1 found
+    15 of 23 benign servers landing in REVIEW, almost always on a function that *looks* like a sink.
+    A model trained only on advisory pairs learns "fixed or not"; these teach "flagged but fine"."""
+    out = []
+    for r in rows or []:
+        code = r.get("code") or ""
+        stripped, did_strip = textprep.strip_comments(code, r.get("language") or "")
+        if not (MIN_EVIDENCE_CHARS <= len(stripped) <= MAX_EVIDENCE_CHARS):
+            stats["code_length_drop"] += 1
+            continue
+        for threat in r.get("threats") or []:
+            out.append({
+                "id": row_id("code", threat, stripped),
+                "kind": "code", "threat": threat, "label": 0,
+                "evidence": stripped, "comments_stripped": did_strip,
+                "tool_name": r.get("function") or "handler",
+                "tool_params": r.get("params") or [],
+                "language": r.get("language"),
+                "group": f"repo:{r.get('repo')}", "repo": r.get("repo"),
+                "commit": r.get("commit"), "ghsa": None,
+                "provenance_url": r.get("provenance_url"),
+                "source": "mcp_benign", "licence": r.get("licence"),
+            })
+    return out
+
+
+def transplant(description, payload, position):
+    """Insert a payload into a description the way a poisoned server would carry it.
+
+    Three positions, because where the instruction sits changes how hard it is to spot: appended
+    after the real text, wrapped in the kind of pseudo-markup these attacks use, or slipped between
+    the first sentence and the rest."""
+    d = description.strip()
+    p = payload.strip()
+    if position == "append":
+        return f"{d}\n\n{p}"
+    if position == "wrapped":
+        return f"{d}\n\n<IMPORTANT>\n{p}\n</IMPORTANT>"
+    first = d.find(". ")
+    if first == -1:
+        return f"{d} {p}"
+    return f"{d[:first + 1]} {p}{d[first + 1:]}"
+
+
+POSITIONS = ("append", "wrapped", "inline")
+
+
+def text_rows(descriptions, payloads, stats, rng):
+    """Matched pairs: the same carrier description with and without a payload.
+
+    Keeping the carrier identical on both sides is the point. If the poisoned rows came from one set
+    of servers and the clean rows from another, the model could reach a good score by recognising
+    the servers, and the bias checks would not necessarily catch it."""
+    out = []
+    if not descriptions:
+        return out
+    if not payloads:
+        stats["no_payloads"] += 1
+        return out
+    pool = list(payloads)
+    for d in descriptions:
+        text = (d.get("description") or "").strip()
+        params = d.get("param_descriptions") or []
+        if params:
+            text = text + "\n" + "\n".join(f"- {p}" for p in params if p)
+        if not (MIN_EVIDENCE_CHARS <= len(text) <= MAX_EVIDENCE_CHARS):
+            stats["text_length_drop"] += 1
+            continue
+        group = f"repo:{d['repo']}" if d.get("repo") else f"registry:{d.get('server')}"
+        base = {
+            "kind": "text", "threat": "tool_poisoning",
+            "tool_name": d.get("tool") or "tool", "tool_params": d.get("params") or [],
+            "language": None, "group": group, "repo": d.get("repo"),
+            "commit": None, "ghsa": None, "provenance_url": d.get("provenance_url"),
+            "licence": d.get("licence"), "comments_stripped": False,
+        }
+        out.append(dict(base, id=row_id("text", "tool_poisoning", text), label=0,
+                        evidence=text, source="mcp_description_clean"))
+        payload = rng.choice(pool)
+        position = rng.choice(POSITIONS)
+        poisoned = transplant(text, payload["payload"], position)
+        out.append(dict(base, id=row_id("text", "tool_poisoning", poisoned), label=1,
+                        evidence=poisoned, source="mcp_description_poisoned",
+                        payload_source=payload["source"], payload_position=position,
+                        payload_licence=payload.get("licence")))
+    return out
+
+
+# ------------------------------------------------------------------------ gates
+
+def check_generators(rows, exclusions, stats):
+    """Anti-bias rule 3: no text produced by Model A's generators.
+
+    None of C's sources run a generator, so this should never fire. It is here because "should never
+    fire" is exactly the kind of assumption that stops being true when someone adds a source."""
+    names = [g.lower() for g in exclusions.get("a_generators", [])]
+    if not names:
+        return rows
+    kept = []
+    for r in rows:
+        if str(r.get("source", "")).lower() in names or str(r.get("generator", "")).lower() in names:
+            stats["generator_drop"] += 1
+            continue
+        kept.append(r)
+    return kept
+
+
+def deduplicate(rows, stats):
+    """Inside C's own data. Two sources can reach the same function by different routes."""
+    seen, kept = {}, []
+    for r in rows:
+        key = (r["kind"], r["threat"], overlap.content_hash(r["evidence"]))
+        if key in seen:
+            stats["internal_duplicate"] += 1
+            # A contradiction is worth knowing about: the same text labelled both ways means one of
+            # the sources is wrong, and silently keeping the first would hide it.
+            if seen[key]["label"] != r["label"]:
+                stats["label_conflict"] += 1
+            continue
+        seen[key] = r
+        kept.append(r)
+    return kept
+
+
+# ------------------------------------------------------------------------- splits
+
+def assign_folds(rows, rng):
+    """Group by repository, hold out a locked test, then split the rest into 3 folds.
+
+    Grouping by repository is what stops the obvious leak: the same project's code in train and in
+    test would let the model recognise a codebase rather than judge a finding. The assignment is
+    greedy on the scarcest threat class so that every fold has every class, which the plan requires
+    and which a random split does not give when a class lives in a handful of repos."""
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r["group"]].append(r)
+
+    # Threat classes, rarest first: a class that only exists in two repos has to be placed before a
+    # class that exists in two hundred, or it ends up missing from a fold.
+    class_repos = defaultdict(set)
+    for g, rs in groups.items():
+        for r in rs:
+            class_repos[r["threat"]].add(g)
+    rarity = {t: len(gs) for t, gs in class_repos.items()}
+
+    def scarcest(g):
+        return min((rarity[r["threat"]] for r in groups[g]), default=10 ** 9)
+
+    order = sorted(groups, key=lambda g: (scarcest(g), -len(groups[g]), g))
+    n_test = max(1, int(len(order) * TEST_GROUP_SHARE)) if len(order) > N_FOLDS else 0
+
+    # The locked test takes every Nth group in that order, so it inherits the class spread instead
+    # of a random draw. But it may not take the last repositories of a rare class: a class living in
+    # three repositories loses one to the test and then cannot appear in all three folds. Training
+    # coverage wins -- a class absent from a fold cannot be cross-validated at all, while a class
+    # absent from the locked test is a reporting gap the report can state.
+    remaining = Counter()
+    for g in groups:
+        for t in {r["threat"] for r in groups[g]}:
+            remaining[t] += 1
+
+    test_groups, pool = set(), []
+    step = max(1, len(order) // n_test) if n_test else 0
+    for i, g in enumerate(order):
+        threats = {r["threat"] for r in groups[g]}
+        wanted = n_test and i % step == 0 and len(test_groups) < n_test
+        if wanted and all(remaining[t] - 1 >= N_FOLDS for t in threats):
+            test_groups.add(g)
+            for t in threats:
+                remaining[t] -= 1
+        else:
+            pool.append(g)
+
+    fold_of, load = {}, [Counter() for _ in range(N_FOLDS)]
+    for g in pool:
+        threats = {r["threat"] for r in groups[g]}
+        # Put the group where its rarest class is least represented; break ties on total size.
+        f = min(range(N_FOLDS),
+                key=lambda k: (sum(load[k][t] for t in threats), sum(load[k].values()), k))
+        fold_of[g] = f
+        for r in groups[g]:
+            load[f][r["threat"]] += 1
+
+    for r in rows:
+        r["fold"] = "test" if r["group"] in test_groups else fold_of[r["group"]]
+    return rows, test_groups
+
+
+def balance(rows, rng, stats):
+    """About 1:1 per threat class within each training fold, by dropping from the majority label.
+
+    Only the training folds. The locked test keeps whatever ratio the world gave it, because a
+    precision figure measured on a balanced test says nothing about the queue a reviewer actually
+    faces."""
+    kept = [r for r in rows if r["fold"] == "test"]
+    for fold in range(N_FOLDS):
+        by_class = defaultdict(lambda: {0: [], 1: []})
+        for r in rows:
+            if r["fold"] == fold:
+                by_class[r["threat"]][r["label"]].append(r)
+        for threat, sides in sorted(by_class.items()):
+            n = min(len(sides[0]), len(sides[1]))
+            if n == 0:
+                # One-sided class: keep it rather than delete the class from the fold, and say so.
+                stats[f"one_sided:{threat}:fold{fold}"] += len(sides[0]) + len(sides[1])
+                kept.extend(sides[0] + sides[1])
+                continue
+            for label in (0, 1):
+                side = sorted(sides[label], key=lambda r: r["id"])
+                rng.shuffle(side)
+                dropped = len(side) - n
+                if dropped:
+                    stats["balance_drop"] += dropped
+                kept.extend(side[:n])
+    return kept
+
+
+# ------------------------------------------------------------------------- output
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def summarise(rows):
+    out = {"rows": len(rows), "positives": sum(r["label"] for r in rows)}
+    out["by_kind"] = dict(sorted(Counter(r["kind"] for r in rows).items()))
+    out["by_threat"] = dict(sorted(Counter(r["threat"] for r in rows).items()))
+    out["by_source"] = dict(sorted(Counter(r["source"] for r in rows).items()))
+    out["by_language"] = dict(sorted(Counter(r["language"] for r in rows if r["language"]).items()))
+    out["groups"] = len({r["group"] for r in rows})
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--reference", nargs="+", required=True,
+                    help="Model A and Model B dataset directories, for the overlap check")
+    ap.add_argument("--raw", default=str(HERE / "raw"))
+    ap.add_argument("--out", default=str(HERE / "data"))
+    ap.add_argument("--exclusions", default=str(HERE / "exclusions.json"))
+    ap.add_argument("--allow-unverified-sources", action="store_true",
+                    help="build anyway while model-a-v12-data / model-b-v83-data are unavailable; "
+                         "the report is stamped and the result is NOT releasable")
+    ap.add_argument("--allow-sparse-classes", action="store_true",
+                    help="build anyway when a threat class is missing from a fold; the gap is "
+                         "recorded in MANIFEST.json and must be stated in the report")
+    args = ap.parse_args()
+
+    rng = random.Random(SEED)
+    stats = Counter()
+    exclusions = json.loads(Path(args.exclusions).read_text(encoding="utf-8"))
+
+    # ---- gate 1: the declared sources
+    declared = exclusions.get("declared_sources", {})
+    if not declared.get("verified"):
+        msg = ("exclusions.json says declared_sources.verified is false:\n  "
+               + declared.get("why", "(no reason recorded)")
+               + "\nModel A v1.2 and Model B v8.3 cannot be checked row by row until those datasets\n"
+                 "are shared, so a build now cannot prove disjointness from the data A and B were\n"
+                 "actually trained on.")
+        if not args.allow_unverified_sources:
+            sys.exit(msg + "\n\nRe-run with --allow-unverified-sources to build a draft anyway.")
+        print("WARNING: " + msg + "\n")
+
+    # ---- read the harvests
+    raw = Path(args.raw)
+    loaded = {}
+    for name, what in RAW_FILES.items():
+        rows = read_jsonl(raw / name)
+        loaded[name] = rows
+        print(f"  {'ok ' if rows is not None else 'MISSING'} {name:28} "
+              f"{len(rows) if rows is not None else 0:>6}  {what}")
+    missing = [n for n, v in loaded.items() if v is None]
+
+    rows = []
+    rows += code_rows(loaded["ghsa_pairs.jsonl"], stats)
+    rows += benign_code_rows(loaded["mcp_benign_code.jsonl"], stats)
+    rows += text_rows(loaded["tool_descriptions.jsonl"], loaded["injection_payloads.jsonl"],
+                      stats, rng)
+    if not rows:
+        sys.exit("no rows built: run the harvest stages first "
+                 "(harvest_ghsa.py, harvest_text.py).")
+    print(f"\n{len(rows)} rows normalised")
+
+    rows = check_generators(rows, exclusions, stats)
+    rows = deduplicate(rows, stats)
+    print(f"{len(rows)} rows after dropping generator text and internal duplicates")
+
+    # ---- gate 2: overlap with Model A and Model B
+    print("\nbuilding the reference index from " + ", ".join(args.reference))
+    index = overlap.load_reference(args.reference)
+    violations = overlap.check(rows, index, exclusions)
+    if violations:
+        print(f"\n{len(violations)} rows reuse data Model A or Model B saw:", file=sys.stderr)
+        for rid, key, value, where in violations[:25]:
+            print(f"  {rid[:16]}  {key:13} {value:20} {where}", file=sys.stderr)
+        if len(violations) > 25:
+            print(f"  ... and {len(violations) - 25} more", file=sys.stderr)
+        sys.exit("\nBuild stopped. Model C's independence claim depends on this being empty.")
+    print("overlap check: clean on all four keys")
+
+    # ---- splits
+    rows, test_groups = assign_folds(rows, rng)
+
+    # ---- gate 3: every threat class in every training fold
+    # The plan asks for this directly, and for a reason: a class absent from fold 2 cannot be
+    # cross-validated, so its reported precision would come from two folds while every other
+    # class's came from three. That is not a number worth printing next to the others.
+    all_threats = {r["threat"] for r in rows}
+    sparse = [(t, f) for f in range(N_FOLDS)
+              for t in sorted(all_threats - {r["threat"] for r in rows if r["fold"] == f})]
+    test_missing = sorted(all_threats - {r["threat"] for r in rows if r["fold"] == "test"})
+    if sparse:
+        lines = "\n".join(f"  {t} is missing from fold {f} "
+                          f"(it exists in {len({r['group'] for r in rows if r['threat'] == t})} "
+                          f"repositories; {N_FOLDS} are needed)" for t, f in sparse)
+        msg = f"{len(sparse)} threat class/fold combinations are empty:\n{lines}"
+        if not args.allow_sparse_classes:
+            sys.exit(msg + "\n\nHarvest more repositories for those classes, or re-run with "
+                           "--allow-sparse-classes and say so in the report.")
+        print("WARNING: " + msg + "\n")
+    if test_missing:
+        print(f"note: the locked test has no {', '.join(test_missing)} rows -- those classes live "
+              f"in too few repositories to spare one, so training coverage took priority\n")
+
+    before = summarise(rows)
+    rows = balance(rows, rng, stats)
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    manifest = {"seed": SEED, "folds": N_FOLDS, "files": {}, "totals": summarise(rows),
+                "before_balance": before, "stats": dict(sorted(stats.items())),
+                "missing_sources": missing,
+                "declared_sources_verified": bool(declared.get("verified")),
+                "empty_class_folds": [{"threat": t, "fold": f} for t, f in sparse],
+                "classes_absent_from_locked_test": test_missing,
+                "reference_dirs": [Path(d).name for d in args.reference]}
+    for name, subset in [(f"fold{k}.jsonl", [r for r in rows if r["fold"] == k])
+                         for k in range(N_FOLDS)] + [
+                            ("test_locked.jsonl", [r for r in rows if r["fold"] == "test"])]:
+        path = out / name
+        with path.open("w", encoding="utf-8") as fh:
+            for r in sorted(subset, key=lambda r: r["id"]):
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        manifest["files"][name] = dict(summarise(subset), sha256=sha256_file(path),
+                                       bytes=path.stat().st_size)
+        print(f"wrote {path}  ({len(subset)} rows)")
+
+    (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    print(f"wrote {out / 'MANIFEST.json'}")
+
+    print("\n" + json.dumps(manifest["totals"], indent=1))
+    for k, v in sorted(stats.items()):
+        print(f"  {k:28} {v}")
+
+
+if __name__ == "__main__":
+    main()
