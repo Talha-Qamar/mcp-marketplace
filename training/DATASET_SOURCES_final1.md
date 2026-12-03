@@ -75,3 +75,22 @@ becomes the final config, so B is trained on real code only.
 ## Independence from Model C
 Model C's brief (`handoff/MODEL_C_BRIEF.md` on `final1/model-c`) lists every source above as off-limits for C.
 C's overlap check runs against both Kaggle datasets.
+
+## Model A v1.3 (`training/model_a/build_v13.py` → Kaggle `muhammadtalhaqamar/model-a-v13-data`)
+
+v1.2 plus research-backed PMA, so PMA (5,283) now matches poison (5,425). Benign is 15,254, for 25,962 rows in total.
+The papers are listed in `documents/research_papers/README.md` (local copies, outside git).
+- `gen_pma` (3,116) is restored: v1's frozen generation run (Qwen3-4B, SmolLM3-3B) with prompts adapted from MPMA's
+  GAPMA advertising strategies (AAAI 2026, MIT) and Faghih et al. (EMNLP 2025). MPMA itself uses GPT-4o this way.
+  `test_pma`'s generator (Phi-4-mini) and the "promise" strategy stay held out.
+- `gen_benign` (3,028) is restored only as the neutral rewrite of the same seed as a `gen_pma` row, which covers
+  97.2% of them. These are counterfactual pairs (Kaushik et al., ICLR 2020). `gen_poison` and the template rows stay dropped.
+- `pub_pma_published` (947): the exact edit phrases from Faghih et al. (assertive, active maintenance,
+  name-dropping, numerical claims, combined) and MPMA/MSB's DPMA sentence, applied to real catalog descriptions.
+  75% are length-matched to stay under 120 characters. The unedited originals are benign twins (`pub_benign_twin`, 747).
+- `pub_benign_defensive` (86): real descriptions that warn about untrusted content. `pub_benign_everyday` (399):
+  real "always / whenever / best for" wording that doesn't match PROMO. Both are labelled benign.
+- Short (<120 chars) share: poison 32.7%, benign 33.5%, PMA 13.1% (was 2.5%).
+- Kernel: same as v1.2, except the threshold grid now goes up to 0.999 so poison can get a FAIL threshold.
+- Integrity note: the defensive/everyday additions were motivated by v1.2's false alarms on `wild_eval`. For
+  v1.3, `wild_eval` counts as diagnostic only, and the hand-written set is the clean test.
