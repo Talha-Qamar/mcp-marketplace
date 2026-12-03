@@ -114,3 +114,57 @@ as a unit and end to end through the service with a forced confirm.
 ingest/tool-discovery, 1 in the AST service (`python3` is not on PATH). Tool discovery returns 0
 tools for `weather-tools` and `shell-runner`; only `db-helper` works. This is what hid bug 3. Needs
 checking on macOS before it is treated as a real defect.
+
+### C7. Overlap check — the independence proof (`training/model_c/overlap.py`)
+
+```bash
+cd training/model_c && python -m unittest discover -s tests     # 33 tests
+```
+
+Each key is exercised **in isolation**: the check tries keys in cost order and stops at the first
+hit, so a fixture that still carries its repo name is caught by key 1 and proves nothing about keys
+3 and 4.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C7.1 | candidate repo `https://github.com/ACME/Widget.git` vs indexed `acme/widget` | key 1, repo | repo | ✅ |
+| C7.2 | same 40-hex commit, unrelated code | key 2, commit | commit | ✅ |
+| C7.3 | pure reformat (newlines + indentation) | key 3, content_hash | content_hash | ✅ |
+| C7.4 | one identifier renamed in a long body | key 4, jaccard ≥ 0.80 | jaccard | ✅ |
+| C7.5 | genuinely different function | no violation | none | ✅ |
+| C7.6 | GHSA in the 741-advisory exclusion list | key, ghsa | ghsa | ✅ |
+| C7.7 | repo in `exclusions.json` with no indexed row | still barred | repo | ✅ |
+| C7.8 | Model A row shape (`group: "repo:owner/name"`, `text`) | group read as a repo | repo | ✅ |
+| C7.9 | row with neither code nor text | skipped, not crashed | skipped | ✅ |
+| C7.10 | same candidates twice | identical violations (no salted hashing anywhere) | identical | ✅ |
+| C7.11 | two `ReferenceIndex` instances | identical MinHash permutations | identical | ✅ |
+
+**Live corpus smoke test.** 20 rows taken straight out of `model-b-v8-data/test_v6`, plus a
+reformat and a near-duplicate, plus 5 genuinely novel rows, checked against all 53,575 Model B rows:
+**22 flagged, 5 novel rows passed, exit non-zero.** Index build 2m25s (786 repos, 1,030 commits,
+53,575 content hashes, 848,878 LSH buckets).
+
+### Bugs found and fixed (continued)
+
+| # | bug | how it surfaced | fix |
+|---|---|---|---|
+| 5 | `normalise_repo` took the **last** two path segments, so a provenance URL `owner/name/blob/<sha>/src/x.ts` normalised to `src/x.ts` — the row would look like a repo nobody had seen and pass the check. Model B's rows carry an explicit `repo`, so the live run never hit it; Model C's own advisory-sourced harvest hits it on every row. | C7 unit test asserting a blob URL reduces to its repo | take the first two segments after the host |
+| 6 | Two overlap fixtures were caught by key 1 before reaching the keys they were written to test, so the content-hash and Jaccard paths were unproven while appearing green. | writing per-key isolation tests after the 22/22 smoke test looked like success | every fixture now strips the keys cheaper than the one under test |
+
+### Measured property: what key 4 actually catches
+
+A word 5-gram Jaccard is far more sensitive on short text than it looks. The 7-line fixture yields
+only **30 shingles**, so one identifier occurring four times sits in ~20 of them:
+
+| edit | Jaccard |
+|---|---|
+| `currency` → `ccy` | 0.224 |
+| `ledger` → `book` | 0.364 |
+| two identifiers renamed | 0.091 |
+| whitespace reformat only | 1.000 (already key 3) |
+
+So at ≥ 0.80 key 4 catches **near-identical text, not renamed near-duplicates**, and its reach
+depends on evidence length rather than edit size. This is not tuned away — 0.80 is the threshold the
+brief fixes, and Model A's own build removed just 13 rows of 17,509 with it. It does mean keys 1–3
+and the 792-repo exclusion carry the real weight, and `DATASET_REPORT.md` must say so rather than
+implying key 4 is a semantic duplicate detector.
