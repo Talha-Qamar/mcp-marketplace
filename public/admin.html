@@ -173,6 +173,7 @@
                   <div class="review-card-meta">Highest effective score: ${(pol.max_effective_score * 100).toFixed(0)}% · scan v${q.scan ? q.scan.version : '?'} · ${new Date(q.updatedAt).toLocaleString()}
                     ${q.scan && q.scan.subject && q.scan.subject.commit_sha ? ` · commit <code>${q.scan.subject.commit_sha.slice(0, 12)}</code>` : ''}</div>
                   ${renderVerdictEvidence(q.scan)}
+                  <div style="margin-top:0.6rem;">${renderModelC(q.scan && q.scan.triage)}</div>
                   <input class="input review-note" placeholder="Decision note (required)" style="margin-top:0.5rem;font-size:0.8rem;">
                 </div>
                 <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
