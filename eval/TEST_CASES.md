@@ -1,11 +1,11 @@
 # Test cases
 
 Owner: Muhammad (structure, integration and end-to-end rows). Model owners add their own sections.
-Run date for the Model C rows below: **2026-12-03**, 331 tests, all passing.
+Run date for the Model C rows below: **2026-12-03**, 378 tests, all passing.
 
 ```bash
 cd model_c_service  && python -m unittest discover -s tests    # 130 tests, the service
-cd training/model_c && python -m unittest discover -s tests    # 201 tests, the data pipeline
+cd training/model_c && python -m unittest discover -s tests    # 248 tests, data + training
 node scripts/conformance.js --url http://127.0.0.1:8704        # contract conformance
 ```
 
@@ -281,3 +281,42 @@ the catalogs identify servers by keys the overlap check does not look at.
 | 12 | Matching the bare last segment of a registry name excluded 16,718 rows, 11,182 of them on names of ≤ 8 characters — `ad.tide/mcp` against a catalog server called "MCP". | measuring the exclusion instead of trusting it | the bare segment is no longer a key; free-text names need 12 normalised characters |
 | 13 | `automatelab/mcp-servers-tool-catalog` contributed **zero** publisher domains because it records none — the exclusion looked applied and excluded nothing. Its key is the npm/PyPI package. | the same measurement | per-field contribution counts are written to the output, and a field matching no row is called out |
 | 14 | Running the harvest before `gh auth login` cached every refused request as `null`, so an authenticated re-run would have read those back and reported an **empty harvest with no error**. | running the tools stage unauthenticated | auth is checked once before the first call; auth failures are never cached. Three tests pin that a 404, a 410 and a 403 rate-limit message are *not* read as missing credentials |
+
+### C12. Training metrics and calibration (`training/model_c/kaggle/train_c.py`, 42 tests)
+
+Every number in `RESULTS_model_c_v1.md` comes out of these functions, and the brief's gate is read
+off one of them. A wrong metric is invisible — it produces a plausible figure with nothing to check
+it against. All 42 run without a GPU: `train_c.py` keeps torch inside the functions that use it.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C12.1 | `[1,0,1,0]` at descending scores | average precision = 5/6, computed by hand | 0.8333 | ✅ |
+| C12.2 | 5 positives of 20, all ranked last | PR-AUC near the 0.25 base rate, not above it | < 0.30 | ✅ |
+| C12.3 | a constant score for every row | ROC-AUC 0.5 — ties must average their ranks, or a constant model scores 1.0 | 0.5 | ✅ |
+| C12.4 | 20 negatives, a 5% budget | exactly one false positive may be spent | respected | ✅ |
+| C12.5 | 50 rows at p=1.0 that are all wrong | ECE near 1.0 | > 0.9 | ✅ |
+| C12.6 | rows at exactly p=0.0 | counted, not dropped from the bins | counted | ✅ |
+| C12.7 | overconfident logits (8.0, 80% correct) | temperature > 1, NLL improves | 1.0 < T, NLL ↓ | ✅ |
+| C12.8 | underconfident logits | temperature < 1 | T < 1 | ✅ |
+| C12.9 | any temperature | PR-AUC unchanged — calibration must not reorder anything | identical to 9 dp | ✅ |
+| C12.10 | `probs_from` vs `sigmoid(logit/T)` | identical to 12 dp, or parity fails at 1e-3 | identical | ✅ |
+| C12.11 | logit ±1e9 | no overflow | 1.0 / 0.0 | ✅ |
+| C12.12 | a separable set | `t_c` is the **lowest** threshold meeting 0.90, not any of them | lowest | ✅ |
+| C12.13 | a model with no signal at all | `None`, so the gate fails visibly — never a quiet 0.5 | `None` | ✅ |
+| C12.14 | 3 rows at p=0.99, 100% precision | **rejected** — 3 rows is not evidence of 0.90 precision | `None` | ✅ |
+| C12.15 | p exactly on `t_c` / `t_r` | decides, does not fall into uncertain | confirm / reject | ✅ |
+| C12.16 | nothing confirmed | `confirm_precision: None`, not 0.0 (which reads as a failing model) | `None` | ✅ |
+| C12.17 | a model that confirms everything | disagreement rate 0.0 — the rubber stamp is visible | 0.0 | ✅ |
+
+**Release handover (5 tests).** These read `model_c_service/release.py` and `parity_check.py` and
+assert the three interfaces between them and the training script. All three were wrong when first
+written; see bugs 15–17.
+
+### Bugs found and fixed (continued)
+
+| # | bug | how it surfaced | fix |
+|---|---|---|---|
+| 15 | The bundle and finding shapes handed to `textprep.build_input` were **guessed, and wrong**: it reads `location.file` not `path`, treats `location.function` as a line *span* it slices with rather than a name, finds the tool via `location.tool_id`, and reads `input_schema` not `inputSchema`. Every one is a lookup that silently returns nothing — so rows came out as `[THREAT] … [TOOL] server [EVIDENCE]` with **no evidence at all**, which trains perfectly well and teaches the model to answer from the threat name. | adding the leak check, which crashed on a dict where it expected a string, then reading the formatter's actual signatures | `as_bundle()` written against the signatures, one implementation shared by the builder and the training script, with a comment naming each field |
+| 16 | `release.py` reads predictions **keyed by split** and pulls each id's `text` out of the dataset. `train_c.py` wrote a flat list and the dataset had no `text` field, so the parity fixture would have come out empty or stopped on a missing key — hours after a GPU run finished. | reading `release.py` instead of assuming the formats lined up | predictions keyed by split; the builder writes `text` into every row |
+| 17 | `train_c.py` wrote its own `parity/parity_cases.json` in a format nothing reads, while `parity_check.py` expects JSONL at `parity/<version>.jsonl` built by `release.py`. Two fixture formats, one of them dead. | the same read | the training script writes only `run_env.json`; `release.py` remains the single place a fixture is built |
+| 18 | `build_input` returns a dict including a `notes` list — the formatter reporting it could not do its job — and that was being ignored. A row whose evidence did not survive would have trained as headers only. | the dict/string crash in bug 15 | rows with a "no evidence" note are dropped and counted; a fourth gate stops the build if an analyzer hint reaches the input header |

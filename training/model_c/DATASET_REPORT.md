@@ -14,22 +14,32 @@ produced each one is given beside it.
 | Model A tool-catalog exclusion | **done** — 9,426 names, 17,202 domains, 926 packages, `raw/catalog_exclusions.json` |
 | MCP registry candidate pool | **done (truncated, see §4)** — 157,500 rows, 14,826 usable repositories |
 | Overlap check against A v1/v1.1 and B v8.2 | **done** — `overlap.py`, 33 tests, live run on all 53,575 B rows |
-| Advisory code pairs | **blocked** — needs `gh auth login` |
-| Benign tool descriptions and sink functions | **blocked** — needs `gh auth login` |
+| Advisory index | **done** — 1,915 advisories, `raw/ghsa_index.jsonl` (see §3.4) |
+| Advisory code pairs | **running** — resolving each advisory to its fix commit |
+| Benign tool descriptions and sink functions | **running** |
 | Overlap check against A **v1.2** and B **v8.3** | **blocked** — both datasets return 403 for `syed0408` |
 | Folds, balance, `data/` | **blocked by the two above**; the builder refuses to run (see §5) |
 
-Two blockers, both outside this branch:
+**One blocker remains, and it is narrower than it looks.** The four datasets Talha shared
+(`model-a-v1-data`, `model-a-v11-data`, `model-b-v8-data`, `mcp-secure-eval-code`) are in hand and
+are what `exclusions.json` is built from. What is missing is two *newer* versions built for this
+final phase:
 
-1. **GitHub authentication.** `gh` 2.106.0 is installed but not logged in. Every code example and
-   every benign tool description is read from published source through the GitHub API. The
-   unauthenticated limit is 60 requests an hour and the harvest needs a few thousand.
-2. **`model-a-v12-data` and `model-b-v83-data` return 403.** Until those are shared, the row-level
-   disjointness check runs against A v1/v1.1 and B v8.2 only. `exclusions.json` records this with
-   `declared_sources.verified: false`, and `build_c_dataset.py` **refuses to run** while it is
-   false — see §5.
+- **Model A v1.2** — effectively covered without the dataset. The brief lists its sources and all of
+  them are handled here: the five Hugging Face injection sets are named and avoided (a test asserts
+  no payload source is one of them), and the two tool catalogs were downloaded directly and turned
+  into the exclusion in §4. Only row-level hashes are missing, and C's text carriers come from
+  servers those catalogs do not list — by construction, since the ones they do list are excluded.
+- **Model B v8.3** — one real gap: the **123 `mcp_hardneg` rows**. The local v8.2 copy contains
+  **zero** rows with `source == "mcp_hardneg"` (checked across all its `.jsonl` files), so those
+  repositories exist only in v8.3. They are MCP server repositories used as hard negatives, and C's
+  benign harvest draws MCP server repositories from the registry. If B trained on repository X and C
+  harvests X, the independence claim weakens, and that cannot be measured from here.
 
-Nothing below is blocked on anything inside this branch.
+The ask is small — the `repo` field of those 123 rows, not the dataset — and recovery is cheap:
+every harvested row records its repository, so applying the list later is a set intersection and a
+rebuild, with no re-harvest. Until then `declared_sources.verified` stays false and
+`build_c_dataset.py` refuses to run (§5).
 
 ---
 
@@ -93,12 +103,47 @@ BIPIA's two families are kept apart deliberately. A `code_attack` payload reads 
 unrelated task — and a per-family breakdown in `RESULTS_model_c_v1.md` will say which kind Model C
 can actually spot. Reporting them as one number would hide that.
 
-### 3.3 Pending (needs GitHub auth)
+### 3.4 The advisory index
 
-- **Advisory pairs.** GitHub Security Advisories for npm and PyPI, CWE 22/77/78/89/94/502/918,
-  published on or after **2026-10-11** so they are time-disjoint from Model B by construction, minus
-  B's 741 advisories. Each resolves to a fix commit; the enclosing function is taken from the parent
-  (label 1) and from the fix (label 0). Permissive licences only, per repository, recorded per row.
+```bash
+python harvest_ghsa.py advisories --since 2024-01-01   # raw/ghsa_index.jsonl
+```
+
+GitHub Security Advisories for npm and PyPI with CWE 22/77/78/89/94/502/918.
+
+| | |
+|---|---|
+| **advisories kept** | **1,915** |
+| dropped: already used by Model B | **382** |
+| dropped: withdrawn | 114 |
+| returned twice (two CWEs, two queries) | 117 |
+| published on or after 2026-10-11 | 131 |
+
+| threat | advisories |
+|---|---|
+| path_traversal | 557 |
+| ssrf | 431 |
+| code_injection | 364 |
+| command_injection | 307 |
+| unsafe_deserialization | 200 |
+| sql_injection | 132 |
+
+**Why the window is 2024-01-01 and not 2026-10-11.** The brief highlights advisories published
+after 2026-10-11 because they are time-disjoint from Model B by construction. That window yields
+**131** advisories — nowhere near the ≥ 1,500 code examples Phase 3a targets. The brief says
+"especially" those, not only those, and what actually protects independence is the 741-GHSA
+exclusion plus the four overlap keys, not the date. The 131 recent ones are still identified, so a
+time-disjoint holdout remains available if the final report wants one.
+
+That the exclusion matters is now a measured fact rather than a precaution: **382 advisories, 20% of
+the kept set, were dropped because Model B had already used them.**
+
+Each kept advisory is then resolved to its fix commit, and the enclosing function is taken from the
+parent commit (label 1) and from the fix (label 0). Permissive licences only, recorded per
+repository.
+
+### 3.5 Still to come
+
 - **Benign tool descriptions**, from the usable registry repositories in §4.
 - **Benign sink functions** — the hard negatives. See §6.
 
@@ -264,11 +309,11 @@ python harvest_text.py catalogs                                 # catalog_exclus
 python harvest_text.py injections                               # injection_payloads.jsonl
 python harvest_text.py registry                                 # registry_servers.jsonl (long)
 gh auth login                                                   # then the two blocked stages:
-python harvest_ghsa.py advisories --since 2026-10-11
+python harvest_ghsa.py advisories --since 2024-01-01
 python harvest_ghsa.py functions
 python harvest_text.py tools --limit 400
 python build_c_dataset.py --reference <a_v1_dir> <a_v11_dir> <b_v8_dir>
-python -m unittest discover -s tests                            # 201 tests
+python -m unittest discover -s tests                            # 248 tests
 ```
 
 `raw/` and `data/*.jsonl` are not in git: they are third-party code under their own licences, and
