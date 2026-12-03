@@ -87,17 +87,22 @@ def code_rows(pairs, stats):
             stats["code_length_drop"] += 1
             continue
         for threat in r.get("threats") or []:
+            # The pre-fix and post-fix halves of one function share this, so balancing and the
+            # splits can keep them together. Deliberately excludes `variant`.
+            pair_id = hashlib.sha256(
+                f"ghsa|{r.get('repo')}|{r.get('commit')}|{r.get('path')}|"
+                f"{r.get('function')}|{threat}".encode()).hexdigest()[:32]
             out.append({
                 "id": row_id("code", threat, stripped),
                 "kind": "code", "threat": threat, "label": int(r.get("label", 0)),
                 "evidence": stripped, "comments_stripped": did_strip,
                 "tool_name": r.get("function") or "handler", "tool_params": [],
-                "language": language,
+                "language": language, "path": r.get("path"),
                 "group": f"repo:{r.get('repo')}", "repo": r.get("repo"),
                 "commit": r.get("commit"), "ghsa": r.get("ghsa"),
                 "provenance_url": r.get("provenance_url"),
                 "source": f"ghsa_{r.get('variant', 'unknown')}",
-                "licence": r.get("licence"),
+                "licence": r.get("licence"), "pair_id": pair_id,
             })
     return out
 
@@ -181,6 +186,8 @@ def text_rows(descriptions, payloads, stats, rng):
             "commit": None, "ghsa": None, "provenance_url": d.get("provenance_url"),
             "licence": d.get("licence"), "comments_stripped": False,
         }
+        base["pair_id"] = hashlib.sha256(
+            f"text|{group}|{d.get('tool')}|{overlap.content_hash(text)}".encode()).hexdigest()[:32]
         out.append(dict(base, id=row_id("text", "tool_poisoning", text), label=0,
                         evidence=text, source="mcp_description_clean"))
         payload = rng.choice(pool)
@@ -296,28 +303,58 @@ def assign_folds(rows, rng):
 def balance(rows, rng, stats):
     """About 1:1 per threat class within each training fold, by dropping from the majority label.
 
-    Only the training folds. The locked test keeps whatever ratio the world gave it, because a
+    **Complete pairs are never broken.** A vulnerable function and its own fix, or a clean
+    description and its poisoned twin, come as a pair, and a pair is already 1:1 -- so every
+    complete pair is kept and only the unpaired surplus is trimmed. Dropping rows independently
+    would split pairs, and the plan requires a pairwise bias check: Model C must score the fix lower
+    than the vulnerable version, reported as pairwise accuracy. Half a pair cannot be scored that
+    way, and the loss would show up as a shrunken bias check rather than as a balancing decision.
+
+    Only the training folds. The locked test keeps whatever ratio the sources gave it, because a
     precision figure measured on a balanced test says nothing about the queue a reviewer actually
     faces."""
     kept = [r for r in rows if r["fold"] == "test"]
     for fold in range(N_FOLDS):
-        by_class = defaultdict(lambda: {0: [], 1: []})
+        by_class = defaultdict(list)
         for r in rows:
             if r["fold"] == fold:
-                by_class[r["threat"]][r["label"]].append(r)
-        for threat, sides in sorted(by_class.items()):
+                by_class[r["threat"]].append(r)
+        for threat, class_rows in sorted(by_class.items()):
+            by_pair = defaultdict(list)
+            singles = []
+            for r in class_rows:
+                if r.get("pair_id"):
+                    by_pair[r["pair_id"]].append(r)
+                else:
+                    singles.append(r)
+            paired, broken = [], []
+            for members in by_pair.values():
+                if {m["label"] for m in members} == {0, 1}:
+                    paired.extend(members)
+                else:
+                    # A pair whose other half was dropped earlier (length, dedup, overlap) is no
+                    # longer a pair; it goes in with the singles rather than being kept for free.
+                    broken.extend(members)
+            singles += broken
+            stats[f"pairs_kept:fold{fold}"] += len(paired) // 2
+            if broken:
+                stats["half_pairs_demoted_to_singles"] += len(broken)
+
+            sides = {0: [r for r in singles if r["label"] == 0],
+                     1: [r for r in singles if r["label"] == 1]}
             n = min(len(sides[0]), len(sides[1]))
-            if n == 0:
-                # One-sided class: keep it rather than delete the class from the fold, and say so.
-                stats[f"one_sided:{threat}:fold{fold}"] += len(sides[0]) + len(sides[1])
-                kept.extend(sides[0] + sides[1])
+            if not paired and n == 0:
+                # One-sided class with no pairs: keep it rather than delete the class from the
+                # fold, and say so.
+                stats[f"one_sided:{threat}:fold{fold}"] += len(singles)
+                kept.extend(singles)
                 continue
+            kept.extend(paired)
             for label in (0, 1):
                 side = sorted(sides[label], key=lambda r: r["id"])
                 rng.shuffle(side)
-                dropped = len(side) - n
-                if dropped:
-                    stats["balance_drop"] += dropped
+                if len(side) - n:
+                    stats["balance_drop"] += len(side) - n
                 kept.extend(side[:n])
     return kept
 

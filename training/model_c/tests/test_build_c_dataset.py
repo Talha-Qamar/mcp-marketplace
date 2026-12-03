@@ -112,6 +112,78 @@ class TestBalance(unittest.TestCase):
         self.assertEqual(stats["one_sided:ssrf:fold0"], 4)
 
 
+class TestPairsSurviveBalancing(unittest.TestCase):
+    """A vulnerable function and its own fix must stay together.
+
+    The plan requires a pairwise bias check -- Model C must score the fix lower than the vulnerable
+    version, reported as pairwise accuracy. Balancing rows independently splits pairs, and the loss
+    would show up later as a shrunken bias check rather than as a balancing decision.
+    """
+
+    def pair(self, n, threat="ssrf", fold=0):
+        pid = f"pair{n}"
+        return [dict(row(f"repo:o/p{n}", threat, 1), pair_id=pid, fold=fold),
+                dict(row(f"repo:o/p{n}", threat, 0), pair_id=pid, fold=fold)]
+
+    def test_every_complete_pair_survives(self):
+        rows = [r for i in range(15) for r in self.pair(i)]
+        kept = bcd.balance(rows, random.Random(10), Counter())
+        by_pair = defaultdict(set)
+        for r in kept:
+            by_pair[r["pair_id"]].add(r["label"])
+        self.assertEqual(len(by_pair), 15)
+        for pid, labels in by_pair.items():
+            self.assertEqual(labels, {0, 1}, pid)
+
+    def test_pairs_plus_surplus_singles_still_comes_out_balanced(self):
+        rows = [r for i in range(10) for r in self.pair(i)]
+        # 20 extra negatives with no partner: the trim has to fall on these.
+        rows += [dict(row(f"repo:o/n{i}", "ssrf", 0), fold=0) for i in range(20)]
+        stats = Counter()
+        kept = bcd.balance(rows, random.Random(11), stats)
+        counts = Counter(r["label"] for r in kept)
+        self.assertEqual(counts[0], counts[1])
+        self.assertEqual(stats["balance_drop"], 20)
+        # ...and no pair was touched to achieve it.
+        self.assertEqual(sum(1 for r in kept if r.get("pair_id")), 20)
+
+    def test_a_half_pair_is_treated_as_a_single_not_kept_for_free(self):
+        stats = Counter()
+        rows = [dict(row("repo:o/a", "ssrf", 1), pair_id="lonely", fold=0)]
+        rows += [dict(row(f"repo:o/p{i}", "ssrf", 0), fold=0) for i in range(3)]
+        kept = bcd.balance(rows, random.Random(12), stats)
+        self.assertEqual(stats["half_pairs_demoted_to_singles"], 1)
+        counts = Counter(r["label"] for r in kept)
+        self.assertEqual(counts[0], counts[1])
+
+    def test_pairs_are_counted_so_the_bias_check_size_is_known(self):
+        stats = Counter()
+        rows = [r for i in range(7) for r in self.pair(i)]
+        bcd.balance(rows, random.Random(13), stats)
+        self.assertEqual(stats["pairs_kept:fold0"], 7)
+
+    def test_the_locked_test_is_untouched_pairs_and_all(self):
+        rows = [r for i in range(5) for r in self.pair(i, fold="test")]
+        rows += [dict(row("repo:o/x", "ssrf", 1), fold="test")]
+        kept = bcd.balance(rows, random.Random(14), Counter())
+        self.assertEqual(len(kept), 11)
+
+    def test_both_halves_of_a_pair_land_in_the_same_fold(self):
+        # They share a repository, and folds are assigned by repository -- but that is the property
+        # the pairwise check depends on, so it is asserted rather than assumed.
+        rows = []
+        for i in range(30):
+            pid = f"pair{i}"
+            rows += [dict(row(f"repo:o/p{i}", "ssrf", 1), pair_id=pid),
+                     dict(row(f"repo:o/p{i}", "ssrf", 0), pair_id=pid)]
+        assigned, _ = bcd.assign_folds(rows, random.Random(15))
+        folds = defaultdict(set)
+        for r in assigned:
+            folds[r["pair_id"]].add(r["fold"])
+        for pid, where in folds.items():
+            self.assertEqual(len(where), 1, f"{pid} split across {where}")
+
+
 class TestDeduplicate(unittest.TestCase):
     def test_reformatted_duplicate_is_dropped(self):
         stats = Counter()
