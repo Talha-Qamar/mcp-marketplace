@@ -1,7 +1,7 @@
 # Model C dataset report
 
 Owner: Syed Mustafa (23i-0661). Phase 3a of `handoff/FINAL1_PLAN.md`.
-Last run: **2026-12-03**. Every number here comes from a file in this repository; the command that
+Last run: **2026-12-04**. Every number here comes from a file in this repository; the command that
 produced each one is given beside it.
 
 ---
@@ -13,34 +13,45 @@ produced each one is given beside it.
 | Injection payloads | **done** — 509 distinct, `raw/injection_payloads.jsonl` |
 | Model A tool-catalog exclusion | **done** — 9,426 names, 17,202 domains, 926 packages, `raw/catalog_exclusions.json` |
 | MCP registry candidate pool | **done (truncated, see §4)** — 157,500 rows, 14,826 usable repositories |
-| Overlap check against A v1/v1.1 and B v8.2 | **done** — `overlap.py`, 33 tests, live run on all 53,575 B rows |
+| Exclusion index | **done** — all five A and B datasets, `declared_sources.verified: true` |
 | Advisory index | **done** — 1,915 advisories, `raw/ghsa_index.jsonl` (see §3.4) |
 | Advisory code pairs | **running** — resolving each advisory to its fix commit |
 | Hard-negative labelling | **built, not yet run** — `taint_label.py`, waits on the tools harvest |
 | Benign tool descriptions and sink functions | **running** |
-| Overlap check against A **v1.2** and B **v8.3** | **blocked** — both datasets return 403 for `syed0408` |
-| Folds, balance, `data/` | **blocked by the two above**; the builder refuses to run (see §5) |
+| Folds, balance, `data/` | **waiting on the two harvests only** |
 
-**One blocker remains, and it is narrower than it looks.** The four datasets Talha shared
-(`model-a-v1-data`, `model-a-v11-data`, `model-b-v8-data`, `mcp-secure-eval-code`) are in hand and
-are what `exclusions.json` is built from. What is missing is two *newer* versions built for this
-final phase:
+### The blocker that is now closed, and what it turned out to be
 
-- **Model A v1.2** — effectively covered without the dataset. The brief lists its sources and all of
-  them are handled here: the five Hugging Face injection sets are named and avoided (a test asserts
-  no payload source is one of them), and the two tool catalogs were downloaded directly and turned
-  into the exclusion in §4. Only row-level hashes are missing, and C's text carriers come from
-  servers those catalogs do not list — by construction, since the ones they do list are excluded.
-- **Model B v8.3** — one real gap: the **123 `mcp_hardneg` rows**. The local v8.2 copy contains
-  **zero** rows with `source == "mcp_hardneg"` (checked across all its `.jsonl` files), so those
-  repositories exist only in v8.3. They are MCP server repositories used as hard negatives, and C's
-  benign harvest draws MCP server repositories from the registry. If B trained on repository X and C
-  harvests X, the independence claim weakens, and that cannot be measured from here.
+For most of Phase 3a the row-level disjointness check ran against Model A v1/v1.1 and Model B v8.2
+only, because `model-a-v12-data` and `model-b-v83-data` returned 403. `exclusions.json` recorded
+that with `declared_sources.verified: false`, and `build_c_dataset.py` refused to run — a refusal
+that was verified, not assumed.
 
-The ask is small — the `repo` field of those 123 rows, not the dataset — and recovery is cheap:
-every harvested row records its repository, so applying the list later is a set intersection and a
-rebuild, with no re-harvest. Until then `declared_sources.verified` stays false and
-`build_c_dataset.py` refuses to run (§5).
+Talha has now supplied both. The index is rebuilt from all five directories and reads:
+
+| | |
+|---|---|
+| repositories seen by Model A | 141 |
+| repositories seen by Model B | 786 |
+| **repositories Model C must avoid** | **792** |
+| advisories already used by Model B | 741 |
+| code hashes | 53,575 |
+| Model A generator names (rule 3) | `qwen3_4b`, `smollm3_3b`, `phi4_mini` |
+| repositories behind v8.3's `mcp_hardneg` rows | 17 |
+
+**And the specific worry turned out to be empty.** The concern was v8.3's 123 `mcp_hardneg` rows:
+MCP server repositories used as hard negatives, which is exactly what Model C's own benign harvest
+draws from. Checked against v8.2: **123 of 123 code hashes and 123 of 123 repositories were already
+there.** Version 8.3 did not collect new code — it re-labelled 123 existing rows as hard negatives
+(all label 0). So the exclusion set is unchanged at 792 repositories and nothing Model C had already
+harvested needed dropping.
+
+That is worth recording rather than quietly deleting, for two reasons. The risk was real in
+principle — had those repositories been new, the benign set could have re-used projects Model B
+trained on, and the four-key check would not have caught it, because the check can only compare
+against data it has been given. And the only way to find out was to obtain the data; "probably
+fine" was not an answer available at the time. The 17 repository names are written into
+`exclusions.json` so the claim is checkable without the dataset.
 
 ---
 
@@ -358,7 +369,7 @@ classification; it stays with the policy engine.
 
 ```bash
 cd training/model_c
-python build_exclusions.py <a_v1_dir> <a_v11_dir> <b_v8_dir>   # exclusions.json
+python build_exclusions.py --model-a <v1> <v11> <v12> --model-b <v8> <v83>
 python harvest_text.py catalogs                                 # catalog_exclusions.json
 python harvest_text.py injections                               # injection_payloads.jsonl
 python harvest_text.py registry                                 # registry_servers.jsonl (long)
@@ -367,7 +378,7 @@ python harvest_ghsa.py advisories --since 2024-01-01            # ghsa_index.jso
 python harvest_ghsa.py functions                                # ghsa_pairs.jsonl
 python harvest_text.py tools --limit 400                        # tool_descriptions + mcp_benign_code
 python taint_label.py                                           # mcp_benign_labelled.jsonl (no API calls)
-python build_c_dataset.py --reference <a_v1_dir> <a_v11_dir> <b_v8_dir>
+python build_c_dataset.py --reference <v1> <v11> <v12> <v8> <v83>
 python -m unittest discover -s tests                            # 289 tests
 ```
 
