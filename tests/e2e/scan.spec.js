@@ -25,12 +25,26 @@ for (const [slug, verdict, analyzerText] of [
   });
 }
 
-test('scan page: the code analyzers are real, and Model A is not part of this iteration', async ({ page }) => {
+test('scan page: the code analyzers are real, and Model A has its own card', async ({ page }) => {
   await page.goto('/scan');
   await page.fill('#server-slug-input', 'weather-tools');
   await page.click('#scan-btn');
   await expect(page.locator('#verdict-content')).toContainText('PASS', { timeout: 120_000 });
   const ast = page.locator('.mcs-analyzer-card', { hasText: 'AST taint analyzer' });
   await expect(ast).toContainText('REAL ANALYSIS');
-  await expect(page.locator('#analyzers-grid')).not.toContainText('Model A');
+  await expect(page.locator('#analyzers-grid')).toContainText('Model A');
+});
+
+// FR-5.8: on REVIEW the Model C card appears, built from the scan record, and says it is advisory.
+// Whether Model C is running (real or stub) or down, the card must be there and the verdict must not move.
+test('scan page: a REVIEW scan shows the Model C card, marked advisory', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/scan');
+  await page.fill('#server-slug-input', 'docs-helper');
+  await page.click('#scan-btn');
+  await expect(page.locator('#verdict-content')).toContainText('REVIEW', { timeout: 120_000 });
+  const card = page.locator('[data-testid="model-c-card"]');
+  await expect(card).toBeVisible({ timeout: 60_000 });
+  await expect(card).toContainText('Advisory: Model C never changes the verdict');
+  expect(errors).toEqual([]);
 });
