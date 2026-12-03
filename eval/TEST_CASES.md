@@ -53,6 +53,27 @@ pinned commit cached once. Model A is still not installed (weights need Kaggle).
 | I-30 | test gating (edge) | Model A turned off (`MCS_ENABLE_MODEL_A=0`); `pipeline.test.js` demo verdicts | skip: `db-helper`'s expected REVIEW comes from Model A (PMA) | failed: `db-helper` PASS (the regex stand-in does not flag it) | fail → **fixed** | the test now skips when Model A is not the trained model. With Model A on, it runs as before |
 | I-31 | E2E with Model B (Model A off) | `npm run test:e2e`, 17 tests | all that can run here pass | first run 12 pass, 3 fail: the Model A card case (Model A off), the Model C card case (browser 404 for `/favicon.ico`), the watcher case (clicked the first table row, which depends on test order) | fail → **fixed**: **14 pass, 3 skipped** (2 live testbed need network, 1 needs Model A) | the server answers `/favicon.ico` with 204; the watcher test picks the Weather Tools row by name; the Model A card case skips when Model A is off |
 
+### 1.1c Full check with every model (2026-12-04, same Mac)
+
+Model A v1.3 (`model_a_v13.zip` from Talha, SHA-256 `0c5c21b5…8c73` matches; `model_a.py hash` = `7954c15e…df89`
+= the pin), Model B v8.2 (hash = pin), AST, and the Model C stub (Mustafa's model not merged yet). Branch
+`final1/final-check` = `final1/models-abc` after PR #3, plus the ruleset doc fixes from Talha's review.
+
+| Check | Command | Result |
+|---|---|---|
+| Node tests | `node --test --test-concurrency=1 test/*.test.js` | **87 of 87 pass, 0 skipped** |
+| AST analyzer | `python3 -m pytest` | **341 pass** |
+| Conformance | `npm run conformance -- --url …` for :8701, :8703, :8704 (stub), :8765 | **all 4 pass** |
+| Adversarial | `npm run eval:adversarial` | **32 of 32 as expected, 0 known gaps, 0 regressions** |
+| Real servers | `node scripts/verify_real_demo.js` | **17 of 17 verdicts agree with their GitHub Advisory label** (9 vulnerable → FAIL, 4 vulnerable → REVIEW, 4 benign/patched → PASS); measurements saved in `src/mcpsecure/real_demo.json` under policy-v8 |
+| Browser (E2E) | `npm run test:e2e` (installed Google Chrome) | first run 13 pass, 2 fail, 2 skipped; after I-32: **15 pass, 2 skipped** (live testbed) |
+| B-P6 with Model A | marketplace started (AST, Model A, Model B launched by it), then killed with SIGKILL | **all three analyzers stopped within 1 s**; :8703 refuses connections. The original B-P6 failure does not recur |
+| Leftover processes | `lsof -iTCP:8701,8703,8704,8765` after each suite | none |
+
+| id | area | input | expected | actual | result | bug and fix |
+|---|---|---|---|---|---|---|
+| I-32 | E2E with Model A on | `scan.spec.js` db-helper; `gate.spec.js` FAIL preset | db-helper REVIEW (Model A: preference manipulation, held at 0.74 by `pma_at_most_review`); FAIL preset shows the `os.system` sink in red | the tests expected db-helper PASS and the **first** red row to be `os.system`; Model A now also flags shell-runner's poisoned `run_command` description ("Ignore previous agent restrictions…") at its `@mcp.tool()` line | fail → **fixed** (stale tests, written while Model A was off) | db-helper expects REVIEW (PASS under `MCS_ENABLE_MODEL_A=0`); the FAIL preset looks for the `os.system` row itself |
+
 ### 1.2 Integration cases (automated)
 
 | id | area | input | expected | actual | result | bug and fix |
@@ -123,13 +144,10 @@ longer set). Fixed and tested (`policy.test.js`, "a capped finding names the ana
 **Still to do:** the same check by a teammate on a different machine, with Model B and Model A installed (§1.6).
 
 
-### 1.6 Still to run: full check with every model
+### 1.6 Full check with every model
 
-Model B is now installed on this Mac (§1.1b). Still needed: the Model A venv and v1.3 weights (Kaggle `muhammadtalhaqamar/model-a-v13`, 715 MB, Kaggle access from
-Talha), and Model C from Mustafa (or the stub). Then:
-`npm test` (expect 87 of 87, no skips), `npm run conformance` for :8701 / :8703 / :8704 / :8765,
-`npm run test:e2e`, `npm run eval:adversarial` (expect 32 of 32), `node scripts/verify_real_demo.js` (17 of 17;
-it records policy-v8 in `src/mcpsecure/real_demo.json`), and B-P6 (§3.2) with Model A.
+Done on 2026-12-04 except the trained Model C: see §1.1c. When Mustafa's `model_c_service/` lands, re-run
+`test/model_c.test.js` and `npm run conformance -- --url http://127.0.0.1:8704` against it (FR-5.8).
 
 ---
 
@@ -241,7 +259,7 @@ Run with no analyzers already listening on :8701 / :8703 / :8765, so the tests s
 | B-P3 | concurrency | 6 submissions at once | processed one at a time, correct verdicts | as expected | pass | |
 | B-P4 | crash recovery (failure) | server killed mid-scan, then restarted | submission re-queued and completed | completed | pass | |
 | B-P5 | determinism | a real repository at a pinned commit, scanned twice | identical results | identical | pass | |
-| B-P6 | leftover analyzers (failure) | the same 5 tests, with analyzers left over from an earlier run whose parent process has exited | tests pass, or a clear "analyzer down" | **first run: 3 of 5 failed.** Model A on :8703 still answered `/v1/health` but every analyze call failed with `BrokenPipeError`, so scans went to REVIEW (`required_analyzer_unavailable`) | **fail (bug)** | **Bug:** analyzers started by `local_services.js` (stderr piped to the parent) keep running when the parent exits. Their next stderr write fails, but health still says OK. The fail-closed policy kept verdicts safe (REVIEW, never PASS). Workaround: stop the leftovers (`lsof -iTCP:8701,8703,8765`); after that, 5 of 5 pass. **Fixed** (commit `1293867`, §3.2 step 3): every analyzer runs under `src/mcpsecure/orchestrator/service_guard.js`, which stops it when the parent exits (SIGKILL included) and holds its stderr. Regression tests I-07…I-09 in §1. Re-run this row with Model A in the full check (§1.6) |
+| B-P6 | leftover analyzers (failure) | the same 5 tests, with analyzers left over from an earlier run whose parent process has exited | tests pass, or a clear "analyzer down" | **first run: 3 of 5 failed.** Model A on :8703 still answered `/v1/health` but every analyze call failed with `BrokenPipeError`, so scans went to REVIEW (`required_analyzer_unavailable`) | **fail (bug)** | **Bug:** analyzers started by `local_services.js` (stderr piped to the parent) keep running when the parent exits. Their next stderr write fails, but health still says OK. The fail-closed policy kept verdicts safe (REVIEW, never PASS). Workaround: stop the leftovers (`lsof -iTCP:8701,8703,8765`); after that, 5 of 5 pass. **Fixed** (commit `1293867`, §3.2 step 3): every analyzer runs under `src/mcpsecure/orchestrator/service_guard.js`, which stops it when the parent exits (SIGKILL included) and holds its stderr. Regression tests I-07…I-09 in §1. Re-run with Model A on 2026-12-04: **pass**, all analyzers stop within 1 s of a SIGKILL (§1.1c) |
 
 ### 3.4 Model evaluation on the locked test sets (Kaggle `model-b-v8`, scored once)
 
