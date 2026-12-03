@@ -85,15 +85,19 @@ CONFIGS_V8 = [
 ]
 _U = dict(model="microsoft/unixcoder-base", lora=True, r=32, alpha=64, targets=["query", "key", "value", "dense"],
           lr=2e-4, epochs=6, lit_ratio=1.0)
+# Sweep 1 (2026-12-02, eval/results/model_b_v83_sweep.md): unix_r32 0.7245, unix_r32_pair 0.7545 (winner),
+# unix_r32_pair_ord2 0.7098, unix_r32_pair_nosyn 0.7034 macro PR-AUC on fold 0.
+# Sweep 2: the data audit found two shortcuts in the ordinary negatives: positive rate by language
+# (JS 12.5%, Python 4.8%, TS 2.1%) and length (vulnerable median 1,096 chars vs ordinary 453).
+# strat=True samples the ordinary negatives with the same language x length-quartile mix as the
+# training positives (validation rows are unchanged, so scores stay comparable with sweep 1).
 CONFIGS = [
-    # control: v8.2's config on v8.3 data (no pairwise loss)
-    dict(name="unix_r32",           **_U, synth=1.0, ord_ratio=1.0, pair_w=0.0),
-    # + pairwise margin loss
-    dict(name="unix_r32_pair",      **_U, synth=1.0, ord_ratio=1.0, pair_w=0.5),
-    # + twice the ordinary negatives (fewer false alarms on real code?)
-    dict(name="unix_r32_pair_ord2", **_U, synth=1.0, ord_ratio=2.0, pair_w=0.5),
-    # real data only: no templated synthetic cmdi twins (preferred if it is within noise of unix_r32_pair)
-    dict(name="unix_r32_pair_nosyn", **_U, synth=0.0, ord_ratio=1.0, pair_w=0.5),
+    # control, rerun so per-language numbers exist for it
+    dict(name="unix_r32_pair",            **_U, synth=1.0, ord_ratio=1.0, pair_w=0.5),
+    # + language/length-matched ordinary negatives
+    dict(name="unix_r32_pair_strat",      **_U, synth=1.0, ord_ratio=1.0, pair_w=0.5, strat=True),
+    # + half the synthetic cmdi twins (cmdi is ~8x deser with all of them)
+    dict(name="unix_r32_pair_strat_syn05", **_U, synth=0.5, ord_ratio=1.0, pair_w=0.5, strat=True),
 ]
 FINAL_CONFIG = "unix_r32_pair"   # set from the sweep before STAGE = "final"
 
@@ -129,6 +133,25 @@ def kind(r):
     return "ordinary" if r["source"] == "corpus" else "hard"
 def text(r): return r.get("model_code") or r.get("normalized_code") or r["code"]
 
+def strat_sample(cands, ref, n, rng):
+    """Sample n rows of cands with the same language x length-quartile mix as ref (the positives)."""
+    L = sorted(len(text(r)) for r in ref)
+    edges = [L[int(q * (len(L) - 1))] for q in (0.25, 0.5, 0.75)]
+    def cell(r):
+        return (r["language"], sum(len(text(r)) > e for e in edges))
+    want = collections.Counter(cell(r) for r in ref)
+    by = collections.defaultdict(list)
+    for r in cands: by[cell(r)].append(r)
+    out = []
+    for c, k in sorted(want.items()):
+        k = round(n * k / len(ref)); pool_c = by.get(c, [])
+        out += rng.sample(pool_c, min(k, len(pool_c)))
+    if len(out) < n:   # a cell ran short: fill from the same languages, any length
+        ids = {id(r) for r in out}
+        rest = [r for r in cands if id(r) not in ids and r["language"] in {c[0] for c in want}]
+        out += rng.sample(rest, min(n - len(out), len(rest)))
+    return out
+
 def split_rows(val_fold, cfg, seed):
     """Train = folds != val_fold: all vulnerable + all hard negatives + ordinary sample
     (ord_ratio x #vulnerable) + synthetic. Val = val_fold: all vulnerable + hard + capped ordinary."""
@@ -141,7 +164,10 @@ def split_rows(val_fold, cfg, seed):
     syn = []
     if cfg["synth"] > 0:
         syn = rng.sample(synth, int(len(synth) * cfg["synth"])) if cfg["synth"] < 1 else list(synth)
-    train = tr_v + tr_h + rng.sample(tr_o, n_ord) + syn
+    ord_sample = rng.sample(tr_o, n_ord)   # always drawn, so the validation sample below is unchanged
+    if cfg.get("strat"):
+        ord_sample = strat_sample(tr_o, tr_v, n_ord, random.Random(seed + 7))
+    train = tr_v + tr_h + ord_sample + syn
     tr_l = [r for r in tr if kind(r) == "literal"]
     lit_rng = random.Random(seed + 1)   # separate RNG: the other samples stay as in v8.0
     train += lit_rng.sample(tr_l, min(len(tr_l), int(cfg.get("lit_ratio", 0) * len(tr_v))))
@@ -220,6 +246,13 @@ def metrics(rows, S, thr=None):
             if c in m["per_class"]:
                 pos = Y[:, j] == 1
                 m["per_class"][c]["recall"] = round(float(np.mean(anys[pos] >= thr)), 4)
+        bl = {}
+        for lang in sorted({r.get("language") for r in rows if r.get("language")}):
+            vi = [i for i, r in enumerate(rows) if r.get("language") == lang and anyy[i] == 1]
+            oi = [i for i, r in enumerate(rows) if r.get("language") == lang and r.get("source") == "corpus"]
+            bl[lang] = {"n_vuln": len(vi), "recall": round(float(np.mean(anys[vi] >= thr)), 4) if vi else None,
+                        "n_ordinary": len(oi), "ordinary_flag": round(float(np.mean(anys[oi] >= thr)), 4) if oi else None}
+        m["by_language"] = bl
     return m
 
 def pair_accuracy(rows, S):
