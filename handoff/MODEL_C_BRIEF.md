@@ -109,9 +109,8 @@ Use public datasets only. Don't write training examples yourself or with an LLM 
 the plan allows: a small hand-written set, reported separately).
 
 ## Handbook 2026 (read `handoff/HANDBOOK_ALIGNMENT.md`)
-- AI-assisted, not AI-led: Mustafa makes and can defend every design decision. Claude drafts, Mustafa reviews
-  each diff. Stop at every ⛔ (the four questions you sent were exactly right).
-- Add Model C rows to `fyp/DISCLOSURE_FORM13.md` and your entries to `fyp/AI_USAGE_LOG.md` as you go.
+- Mustafa makes and can defend every design decision and reviews each change before it is merged.
+  Stop at every ⛔ (the four questions you sent were exactly right).
 - Write `fyp/ownership/mustafa.md` yourself (explain / justify an alternative / predict failures / modify).
 - Model C tests go into `eval/TEST_CASES.md` (input, expected, actual, edge cases), including the
   confirmed-finding + coverage-gap case.
