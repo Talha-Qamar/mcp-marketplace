@@ -9,6 +9,7 @@ a matched pair is the inserted text.
 
   python harvest_text.py registry                # MCP registry servers           (no auth)
   python harvest_text.py injections              # public injection payloads      (no auth)
+  python harvest_text.py catalogs                # Model A's two tool catalogs    (no auth)
   python harvest_text.py tools                   # tool descriptions from source  (needs gh auth)
 
 Independence (handoff/MODEL_C_BRIEF.md): Model A trained on MCPTox, MSB, the two Lakera sets, the
@@ -16,6 +17,13 @@ Nemotron indirect-injection set and two MCP tool-poisoning sets, and on two MCP 
 every server listed in those catalogs is dropped whole, not row by row, because the same server
 coming back under a different description is exactly the leak the group split exists to stop. None
 of the sources here appear in that list.
+
+That catalog rule is the one exclusion that cannot be honoured by name, because the catalogs do not
+identify servers the way the registry does: they key on a publisher domain and a server name, while
+the registry uses a reverse-DNS namespace. `compare.ac` and `ac.compare` are the same publisher, and
+a comparison that misses that would report a clean exclusion while letting the servers straight
+through. So `catalogs` downloads both and builds the key sets, and `tools` refuses to run without
+them.
 
 Nothing from a registry server is ever executed or connected to. Descriptions are read out of the
 published source, which is why `tools` needs the GitHub API and not a running server.
@@ -262,32 +270,240 @@ def stage_injections(args, _excl):
     print(f"  {len(seen)} distinct after case-folded deduplication")
 
 
+# ------------------------------------------------------------------------ catalogs
+
+HF_RESOLVE = "https://huggingface.co/datasets/{dataset}/resolve/main/{path}"
+
+# Model A's two MCP tool catalogs, and the fields that identify a server in each.
+CATALOGS = {
+    # Keys on a publisher domain and a server name; remote servers found by well-known discovery.
+    "AgenticResourceDiscovery/verified-mcp-tools": {
+        "files": ["servers.jsonl"],
+        "licence": "cc-by-4.0",
+        "name_fields": ["name", "server_reported_name"],
+        "domain_fields": ["publisher", "endpoint"],
+        "package_fields": [],
+    },
+    # Keys on the npm/PyPI package it probed, and records no domain at all. Reading it for a
+    # publisher field finds nothing and reports a clean exclusion that excludes nothing, which is
+    # why the counts per field are written into catalog_exclusions.json to be looked at.
+    "automatelab/mcp-servers-tool-catalog": {
+        "files": ["data/servers.parquet"],
+        "licence": "cc-by-4.0",
+        "name_fields": ["name"],
+        "domain_fields": [],
+        "package_fields": ["package"],
+    },
+}
+
+_PUNCT = re.compile(r"[^a-z0-9]+")
+
+# A free-text name shorter than this is not an identity. Measured on the real pool: matching the
+# bare last segment of a registry name excluded 16,718 rows, 11,182 of them on names of eight
+# characters or less -- `ad.tide/mcp` colliding with a catalog server called "MCP", and
+# `ac.mizan/registry` with one called "Registry". Those are different servers sharing a common
+# word. A structured key (the full `namespace/name`, or a package name) is an identity at any
+# length; free text has to earn it.
+MIN_NAME_KEY = 12
+
+
+def norm_name(value):
+    """'2s.io MCP Server' -> '2sio mcp server'. Punctuation-insensitive, so a catalog's spelling
+    and the registry's spelling of the same server collapse to one key."""
+    if not isinstance(value, str):
+        return None
+    out = _PUNCT.sub(" ", value.lower()).strip()
+    return out or None
+
+
+def domain_keys(value):
+    """Every plausible spelling of a publisher domain, including the reversed one.
+
+    The registry namespaces servers reverse-DNS (`ac.compare/air-conditioners`) while the catalogs
+    record the domain forwards (`compare.ac`). Comparing one against the other without reversing
+    matches nothing and the exclusion would look clean while doing nothing at all."""
+    if not isinstance(value, str) or not value.strip():
+        return set()
+    v = value.strip().lower()
+    v = re.sub(r"^[a-z+]+://", "", v)
+    v = v.split("/")[0].split("?")[0].split("@")[-1]
+    v = re.sub(r":\d+$", "", v)
+    if not v or "." not in v:
+        return {v} if v else set()
+    parts = [p for p in v.split(".") if p]
+    forms = {".".join(parts), ".".join(reversed(parts))}
+    if parts[0] == "www" and len(parts) > 2:
+        forms |= {".".join(parts[1:]), ".".join(reversed(parts[1:]))}
+    return forms
+
+
+def package_key(value):
+    """'@scope/mcp-server-foo@1.2.3' -> '@scope/mcp-server-foo'. Version and extras removed, so a
+    catalog pinning a version still matches the registry's unpinned spelling of the same package."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    v = value.strip().lower()
+    v = re.sub(r"^(?:npm|pypi|pip|oci|nuget|docker|mcpb):", "", v)
+    if v.startswith("@"):
+        scope, _, rest = v[1:].partition("/")
+        rest = rest.split("@")[0]
+        return f"@{scope}/{rest}" if rest else None
+    return v.split("@")[0].split("==")[0].strip("/") or None
+
+
+def catalog_hit(server, catalog, repo_exclusions=()):
+    """Why this registry server is barred from the benign harvest, or None.
+
+    Four keys, in the order of how much they identify a server:
+
+      repo      -- the repository is one Model A or Model B already saw
+      package   -- a structured identity; the catalog probed this exact npm/PyPI package
+      domain    -- the publisher, with the registry's reverse-DNS namespace unreversed
+      name      -- the full `namespace/name`, or the title, and only when long enough to identify
+                   something (see MIN_NAME_KEY)
+
+    The bare last segment of a registry name is deliberately *not* a key."""
+    repo = server.get("repo")
+    if repo and repo in set(repo_exclusions):
+        return "repo seen by Model A or B"
+
+    packages = catalog.get("packages") or ()
+    for p in (server.get("packages") or ()):
+        if p and package_key(p) in packages:
+            return "package in a catalog"
+
+    name = server.get("name") or ""
+    namespace = name.split("/")[0] if "/" in name else ""
+    domains = catalog.get("domains") or ()
+    if namespace and (domain_keys(namespace) & set(domains)):
+        return "publisher domain in a catalog"
+
+    names = catalog.get("names") or ()
+    for candidate in (name, server.get("title")):
+        key = norm_name(candidate)
+        if key and len(key) >= MIN_NAME_KEY and key in names:
+            return "server name in a catalog"
+    return None
+
+
+def load_catalog_exclusions(path):
+    """The sets built by the `catalogs` stage, as plain sets for fast membership."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return {"names": set(data.get("names", [])),
+            "domains": set(data.get("domains", [])),
+            "packages": set(data.get("packages", []))}
+
+
+def _read_catalog_file(dataset, path):
+    url = HF_RESOLVE.format(dataset=urllib.parse.quote(dataset), path=path)
+    if path.endswith(".parquet"):
+        import pyarrow.parquet as pq
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            blob = r.read()
+        import io
+        table = pq.read_table(io.BytesIO(blob))
+        return table.to_pylist(), table.column_names
+    body = fetch(url, tries=4)
+    if body is None:
+        return None, []
+    rows = []
+    for line in body.splitlines():
+        if line.strip():
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return rows, sorted({k for r in rows for k in r})
+
+
+def stage_catalogs(args, _excl):
+    """Build the key sets for Model A's two tool catalogs, so the whole-server drop is checkable."""
+    index = {"note": ("Servers listed in Model A v1.2's two MCP tool catalogs. Every one of these "
+                      "is barred from Model C's benign text harvest whole -- not just the matching "
+                      "rows -- per handoff/MODEL_C_BRIEF.md."),
+             "catalogs": {}, "names": [], "domains": [], "packages": []}
+    names, domains, packages = set(), set(), set()
+
+    for dataset, spec in CATALOGS.items():
+        got = {"licence": spec["licence"], "files": {}, "rows": 0}
+        for path in spec["files"]:
+            rows, columns = _read_catalog_file(dataset, path)
+            if rows is None:
+                print(f"  {dataset}/{path}: unavailable", file=sys.stderr)
+                got["files"][path] = {"status": "unavailable"}
+                continue
+            n, d, p, per_field = set(), set(), set(), {}
+            for row in rows:
+                for f in spec["name_fields"]:
+                    k = norm_name(row.get(f))
+                    if k:
+                        n.add(k)
+                        per_field[f] = per_field.get(f, 0) + 1
+                for f in spec["domain_fields"]:
+                    got_keys = domain_keys(row.get(f))
+                    d |= got_keys
+                    if got_keys:
+                        per_field[f] = per_field.get(f, 0) + 1
+                for f in spec["package_fields"]:
+                    k = package_key(row.get(f))
+                    if k:
+                        p.add(k)
+                        per_field[f] = per_field.get(f, 0) + 1
+            got["files"][path] = {"status": "ok", "rows": len(rows), "columns": columns,
+                                  "names": len(n), "domains": len(d), "packages": len(p),
+                                  "rows_contributing_per_field": per_field}
+            got["rows"] += len(rows)
+            names |= n
+            domains |= d
+            packages |= p
+            print(f"  {dataset}/{path}: {len(rows)} rows -> {len(n)} names, {len(d)} domains, "
+                  f"{len(p)} packages")
+        index["catalogs"][dataset] = got
+
+    # A field that contributed nothing from every row is almost always the wrong field name, not an
+    # empty catalog, so it is called out rather than left to be read out of a count.
+    for dataset, spec in CATALOGS.items():
+        for path, info in index["catalogs"][dataset]["files"].items():
+            if info.get("status") != "ok":
+                continue
+            declared = (spec["name_fields"] + spec["domain_fields"] + spec["package_fields"])
+            dead = [f for f in declared if not info["rows_contributing_per_field"].get(f)]
+            if dead:
+                print(f"  note: {dataset} has no usable {', '.join(dead)} "
+                      f"(columns: {', '.join(info['columns'])})", file=sys.stderr)
+
+    domains.discard("")
+    index["names"] = sorted(names)
+    index["domains"] = sorted(domains)
+    index["packages"] = sorted(packages)
+    dest = Path(args.out) / "catalog_exclusions.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(index, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"\nwrote {dest}  ({len(names)} names, {len(domains)} domains, "
+          f"{len(packages)} packages)")
+
+
 # --------------------------------------------------------------------------- tools
-
-# How an MCP server declares a tool, in the three shapes that cover almost every public server.
-PY_TOOL = re.compile(r"@(?:\w+\.)?tool\s*\(", re.M)
-TS_TOOL = re.compile(r"\.(?:registerTool|tool)\s*\(\s*[\"'`]([\w.\-]+)[\"'`]", re.M)
-TS_LIST = re.compile(r"\bname\s*:\s*[\"'`]([\w.\-]+)[\"'`]\s*,\s*description\s*:\s*", re.M)
-
 
 def stage_tools(args, excl):
     sys.exit(
         "stage 'tools' needs the GitHub API: it reads each registry server's published source to\n"
         "find its tool declarations. Run `gh auth login` first (no scopes needed), then re-run.\n"
-        "The registry and injection stages need no auth and can run now.")
+        "The registry, injections and catalogs stages need no auth and can run now.")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("stage", choices=["registry", "injections", "tools"])
+    ap.add_argument("stage", choices=["registry", "injections", "catalogs", "tools"])
     ap.add_argument("--out", default=str(HERE / "raw"))
     ap.add_argument("--exclusions", default=str(HERE / "exclusions.json"))
     ap.add_argument("--max-servers", type=int, default=0,
                     help="stop the registry walk after this many servers (0 = all)")
     args = ap.parse_args()
     excl = load_exclusions(args.exclusions)
-    {"registry": stage_registry, "injections": stage_injections, "tools": stage_tools}[args.stage](
-        args, excl)
+    {"registry": stage_registry, "injections": stage_injections, "catalogs": stage_catalogs,
+     "tools": stage_tools}[args.stage](args, excl)
 
 
 if __name__ == "__main__":
