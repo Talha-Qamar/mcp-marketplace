@@ -84,12 +84,30 @@ class Api:
     The cache is what makes this restartable: the advisory list alone is a few hundred calls and the
     commit walk is a few thousand, so a crash two thirds of the way through must not start over."""
 
-    def __init__(self, cache_dir, offline=False):
+    # Stderr fragments that mean "no credentials", not "no such resource". These must never be
+    # cached: a run before `gh auth login` would otherwise write `null` for every path it touched,
+    # and the next run -- authenticated -- would read those back and report an empty harvest.
+    AUTH_ERRORS = ("not logged in", "authentication", "requires authentication", "bad credentials",
+                   "gh auth login", "http 401", "401 unauthorized")
+
+    def __init__(self, cache_dir, offline=False, require_auth=True):
         self.gh = gh_path()
         self.cache = Path(cache_dir)
         self.cache.mkdir(parents=True, exist_ok=True)
         self.offline = offline
         self.hits = self.misses = self.errors = 0
+        if require_auth and not offline:
+            self.check_auth()
+
+    def check_auth(self):
+        """Fail before the first call rather than 400 cached nulls later."""
+        proc = subprocess.run([self.gh, "auth", "status"], capture_output=True, text=True,
+                              encoding="utf-8")
+        if proc.returncode != 0:
+            sys.exit("gh is not authenticated, so every request would be refused.\n"
+                     "  Run `gh auth login` in a terminal (no scopes needed; advisories and public\n"
+                     "  repository contents are public), then run this again.\n"
+                     f"  gh said: {(proc.stderr or proc.stdout or '').strip().splitlines()[0]}")
 
     def _slot(self, path):
         return self.cache / (hashlib.sha256(path.encode()).hexdigest()[:40] + ".json")
@@ -110,12 +128,16 @@ class Api:
             proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
             if proc.returncode == 0:
                 break
-            err = (proc.stderr or "")
-            if "rate limit" in err.lower() or "secondary" in err.lower():
+            err = (proc.stderr or "").lower()
+            if "rate limit" in err or "secondary" in err:
                 wait = 60 * (attempt + 1)
                 print(f"  rate limited, waiting {wait}s", file=sys.stderr)
                 time.sleep(wait)
                 continue
+            if any(fragment in err for fragment in self.AUTH_ERRORS):
+                sys.exit("gh lost its credentials mid-run. Nothing was cached for this request, so\n"
+                         "re-run after `gh auth login` and it will resume where it stopped.\n"
+                         f"  path: {path}\n  gh said: {(proc.stderr or '').strip()}")
             # 404/410/451 are ordinary here: repos get deleted, renamed or taken down.
             self.errors += 1
             slot.write_text("null", encoding="utf-8")

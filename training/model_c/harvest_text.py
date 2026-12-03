@@ -33,6 +33,7 @@ import json
 import re
 import sys
 import time
+from collections import Counter
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -486,11 +487,184 @@ def stage_catalogs(args, _excl):
 
 # --------------------------------------------------------------------------- tools
 
+# Paths that are not a server's own handler code.
+SKIP_PATH = ("/test/", "/tests/", "/__tests__/", "test_", "_test.", ".test.", ".spec.",
+             "/node_modules/", "/dist/", "/build/", "/vendor/", "/.venv/", "/examples/",
+             "/example/", "/docs/", "/fixtures/", ".min.js", ".d.ts")
+# Files most likely to hold tool declarations, in the order they are tried.
+PREFER = ("server", "index", "main", "tools", "tool", "app", "__init__", "mcp")
+MAX_FILES_PER_REPO = 8
+MAX_FILE_BYTES = 400_000
+OK_LICENCES = {"MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "0BSD", "Unlicense",
+               "MPL-2.0", "BSD-3-Clause-Clear", "Zlib", "PostgreSQL", "Python-2.0"}
+
+
+def _file_rank(path):
+    """Lower sorts first. Prefers a shallow file whose name says it declares tools."""
+    lower = path.lower()
+    base = lower.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    named = min((i for i, p in enumerate(PREFER) if p in base), default=len(PREFER))
+    return (named, lower.count("/"), len(lower), lower)
+
+
+def candidate_repos(rows, catalog, repo_exclusions, limit):
+    """One entry per repository, most promising first, with every barred server dropped.
+
+    Deduplicated by repository because the registry lists a row per published version -- 122,500
+    rows cover about 15,900 repositories, and paying GitHub calls per row would spend the whole
+    rate limit re-reading the same handful of projects."""
+    best, dropped = {}, Counter()
+    for r in rows:
+        why = catalog_hit(r, catalog, repo_exclusions)
+        if why:
+            dropped[why] += 1
+            continue
+        repo = r.get("repo")
+        if not repo:
+            dropped["no GitHub repository"] += 1
+            continue
+        kept = best.get(repo)
+        # Prefer an active row, then one that names a package, then the later publication.
+        score = (r.get("status") == "active", bool(r.get("packages")), r.get("published_at") or "")
+        if kept is None or score > kept[0]:
+            best[repo] = (score, r)
+    order = sorted(best.items(), key=lambda kv: (not kv[1][0][0], not kv[1][0][1], kv[0]))
+    return [r for _, (_, r) in order[:limit or None]], dropped
+
+
 def stage_tools(args, excl):
-    sys.exit(
-        "stage 'tools' needs the GitHub API: it reads each registry server's published source to\n"
-        "find its tool declarations. Run `gh auth login` first (no scopes needed), then re-run.\n"
-        "The registry, injections and catalogs stages need no auth and can run now.")
+    """Read each candidate repository's published source for tool declarations and sink functions.
+
+    Nothing is cloned, installed or run. Files are fetched one at a time through the API, parsed in
+    memory and discarded -- the project's rule is that nothing from a candidate server is ever
+    executed, and a dataset harvest is no exception to it."""
+    sys.path.insert(0, str(HERE))
+    import funcextract as fx
+    import mcptools as mt
+    from harvest_ghsa import Api
+
+    raw = Path(args.out)
+    servers_path = raw / "registry_servers.jsonl"
+    catalog_path = raw / "catalog_exclusions.json"
+    if not servers_path.exists():
+        sys.exit(f"{servers_path} is missing: run `harvest_text.py registry` first.")
+    if not catalog_path.exists():
+        sys.exit(f"{catalog_path} is missing: run `harvest_text.py catalogs` first.\n"
+                 "Without it the whole-server exclusion for Model A's two tool catalogs cannot be "
+                 "applied, and 31% of this pool is servers Model A trained on.")
+
+    rows = []
+    for line in servers_path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    catalog = load_catalog_exclusions(catalog_path)
+    repos, dropped = candidate_repos(rows, catalog, excl["repos"], args.limit)
+    print(f"{len(rows)} registry rows -> {len(repos)} repositories to read")
+    for k, v in dropped.most_common():
+        print(f"  dropped {v:7}  {k}")
+
+    api = Api(args.cache, offline=args.offline)
+    tool_rows, code_rows = [], []
+    stats = Counter()
+
+    for n, server in enumerate(repos, 1):
+        if n % 20 == 0:
+            print(f"  {n}/{len(repos)}  tools={len(tool_rows)} code={len(code_rows)} "
+                  f"api={api.misses} fetched", flush=True)
+        owner, _, repo = server["repo"].partition("/")
+        meta = api.get(f"/repos/{owner}/{repo}")
+        if not isinstance(meta, dict) or not meta.get("default_branch"):
+            stats["repo unavailable"] += 1
+            continue
+        if meta.get("fork"):
+            stats["fork"] += 1          # a fork duplicates its parent's descriptions
+            continue
+        licence = ((meta.get("license") or {}).get("spdx_id")) or "NOASSERTION"
+        if licence not in OK_LICENCES:
+            stats[f"licence {licence}"] += 1
+            continue
+
+        branch = meta["default_branch"]
+        tree = api.get(f"/repos/{owner}/{repo}/git/trees/{branch}?recursive=1")
+        if not isinstance(tree, dict) or not tree.get("tree"):
+            stats["tree unavailable"] += 1
+            continue
+        if tree.get("truncated"):
+            stats["tree truncated"] += 1
+
+        paths = []
+        for entry in tree["tree"]:
+            path = entry.get("path") or ""
+            if entry.get("type") != "blob" or (entry.get("size") or 0) > MAX_FILE_BYTES:
+                continue
+            if not fx.language_for(path):
+                continue
+            if any(seg in ("/" + path.lower()) for seg in SKIP_PATH):
+                continue
+            paths.append(path)
+        if not paths:
+            stats["no source files"] += 1
+            continue
+        paths.sort(key=_file_rank)
+
+        found_tools = 0
+        for path in paths[:MAX_FILES_PER_REPO]:
+            language = fx.language_for(path)
+            blob = _file_text(api, owner, repo, path, branch)
+            if blob is None:
+                continue
+            provenance = f"https://github.com/{owner}/{repo}/blob/{branch}/{path}"
+
+            for decl in (mt.tools(blob, language) or []):
+                if len(decl.description) < 20:
+                    stats["description too short"] += 1
+                    continue
+                tool_rows.append({
+                    "server": server.get("name"), "title": server.get("title"),
+                    "repo": f"{owner}/{repo}", "path": path, "language": language,
+                    "licence": licence, "provenance_url": provenance,
+                    "tool": decl.name, "description": decl.description,
+                    "params": list(decl.params),
+                    "param_descriptions": list(decl.param_descriptions),
+                })
+                found_tools += 1
+
+            for func, threat, hits in mt.sink_functions(blob, language, fx.extract_at):
+                code_rows.append({
+                    "repo": f"{owner}/{repo}", "path": path, "language": language,
+                    "licence": licence, "provenance_url": provenance,
+                    "function": func.name, "code": func.text, "threats": [threat],
+                    "sinks": sorted({h.name for h in hits}),
+                    "sanitizer_in_file": any(h.sanitized for h in hits),
+                    "server": server.get("name"),
+                })
+        if not found_tools:
+            stats["no tool declarations found"] += 1
+
+    write_jsonl(raw / "tool_descriptions.jsonl", tool_rows)
+    write_jsonl(raw / "mcp_benign_code.jsonl", code_rows)
+    print(f"\n  {len(tool_rows)} tool declarations from "
+          f"{len({r['repo'] for r in tool_rows})} repositories")
+    print(f"  {len(code_rows)} sink functions, by threat: "
+          f"{json.dumps(dict(Counter(r['threats'][0] for r in code_rows).most_common()))}")
+    print(f"  {sum(1 for r in code_rows if r['sanitizer_in_file'])} of those call a sanitizer")
+    for k, v in stats.most_common(12):
+        print(f"  skipped {v:6}  {k}")
+    print(f"api: {api.hits} cached, {api.misses} fetched, {api.errors} refused")
+
+
+def _file_text(api, owner, repo, path, ref):
+    from base64 import b64decode
+    data = api.get(f"/repos/{owner}/{repo}/contents/{urllib.parse.quote(path)}?ref={ref}")
+    if not isinstance(data, dict) or data.get("encoding") != "base64":
+        return None
+    try:
+        return b64decode(data["content"]).decode("utf-8")
+    except (ValueError, UnicodeDecodeError, KeyError):
+        return None
 
 
 def main():
@@ -500,6 +674,11 @@ def main():
     ap.add_argument("--exclusions", default=str(HERE / "exclusions.json"))
     ap.add_argument("--max-servers", type=int, default=0,
                     help="stop the registry walk after this many servers (0 = all)")
+    ap.add_argument("--limit", type=int, default=400,
+                    help="repositories to read in the tools stage (0 = all). About 10 API calls "
+                         "each, against an authenticated budget of 5,000 an hour")
+    ap.add_argument("--cache", default=str(HERE / ".cache"))
+    ap.add_argument("--offline", action="store_true", help="cache only; never call the API")
     args = ap.parse_args()
     excl = load_exclusions(args.exclusions)
     {"registry": stage_registry, "injections": stage_injections, "catalogs": stage_catalogs,

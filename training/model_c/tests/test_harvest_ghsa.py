@@ -118,6 +118,34 @@ class TestExclusions(unittest.TestCase):
         self.assertIn("abcdef1", e["commits"])
 
 
+class TestAuthFailuresAreNotCached(unittest.TestCase):
+    """A run before `gh auth login` must not leave a cache full of nulls.
+
+    Found by running the tools stage unauthenticated: every request was refused and written to the
+    cache as `null`, so an authenticated re-run would have read those back and reported an empty
+    harvest with no error at all.
+    """
+
+    def test_auth_fragments_are_recognised(self):
+        from harvest_ghsa import Api
+        for message in ("You are not logged into any GitHub hosts.",
+                        "gh: Bad credentials (HTTP 401)",
+                        "This endpoint requires authentication",
+                        "To log in, run: gh auth login"):
+            self.assertTrue(any(f in message.lower() for f in Api.AUTH_ERRORS), message)
+
+    def test_a_missing_resource_is_not_mistaken_for_an_auth_failure(self):
+        from harvest_ghsa import Api
+        for message in ("gh: Not Found (HTTP 404)", "gh: Gone (HTTP 410)",
+                        "gh: Unavailable For Legal Reasons (HTTP 451)"):
+            self.assertFalse(any(f in message.lower() for f in Api.AUTH_ERRORS), message)
+
+    def test_a_403_rate_limit_message_is_not_read_as_an_auth_failure(self):
+        from harvest_ghsa import Api
+        message = "API rate limit exceeded for user ID 1 (HTTP 403)"
+        self.assertFalse(any(f in message.lower() for f in Api.AUTH_ERRORS))
+
+
 class TestThreatMapping(unittest.TestCase):
     def test_every_mapped_threat_exists_in_the_contract(self):
         import json
