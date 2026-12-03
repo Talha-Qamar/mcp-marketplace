@@ -659,8 +659,8 @@ def stage_tools(args, excl):
         if not found_tools:
             stats["no tool declarations found"] += 1
 
-    write_jsonl(raw / "tool_descriptions.jsonl", tool_rows)
-    write_jsonl(raw / "mcp_benign_code.jsonl", code_rows)
+    write_jsonl(raw / f"tool_descriptions{args.suffix}.jsonl", tool_rows)
+    write_jsonl(raw / f"mcp_benign_code{args.suffix}.jsonl", code_rows)
     print(f"\n  {len(tool_rows)} tool declarations from "
           f"{len({r['repo'] for r in tool_rows})} repositories")
     print(f"  {len(code_rows)} sink functions, by threat: "
@@ -689,6 +689,9 @@ def main():
     ap.add_argument("--exclusions", default=str(HERE / "exclusions.json"))
     ap.add_argument("--max-servers", type=int, default=0,
                     help="stop the registry walk after this many servers (0 = all)")
+    ap.add_argument("--suffix", default="",
+                    help="appended to the tools stage's OUTPUT filenames, so a second pass over a "
+                         "different sample can run beside the first instead of replacing it")
     ap.add_argument("--order", choices=["hash", "alpha"], default="hash",
                     help="how the repositories to read are chosen from the pool. hash spreads the "
                          "sample over the whole pool; alpha takes a prefix of the alphabet and "

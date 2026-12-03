@@ -61,16 +61,19 @@ MAX_EVIDENCE_CHARS = 20_000
 
 # Where each raw file comes from and what it contributes. Missing files are reported, not fatal:
 # the code and text halves are harvested separately and one can be ready before the other.
+# Keys are glob patterns, not names. A second harvest pass over a different sample of repositories
+# writes `tool_descriptions_hash.jsonl` beside `tool_descriptions.jsonl`, and both are data -- so
+# the builder takes every file that matches rather than one fixed filename.
 RAW_FILES = {
     "ghsa_pairs.jsonl": "code: vulnerable/fixed function pairs from security advisories",
-    "mcp_benign_labelled.jsonl": "code: hard negatives, labelled by measured taint reachability",
-    "tool_descriptions.jsonl": "text: benign tool descriptions from MCP server source",
+    "mcp_benign_labelled*.jsonl": "code: hard negatives, labelled by measured taint reachability",
+    "tool_descriptions*.jsonl": "text: benign tool descriptions from MCP server source",
     "injection_payloads.jsonl": "text: public injection payloads, transplanted into descriptions",
 }
 # The unlabelled harvest, accepted only with --allow-unmeasured-negatives. Every row in it calls a
 # risky sink in a server with no advisory, and whether that is a false positive or an unreported
 # vulnerability is exactly what taint_label.py measures.
-UNMEASURED_NEGATIVES = "mcp_benign_code.jsonl"
+UNMEASURED_NEGATIVES = "mcp_benign_code*.jsonl"
 
 
 def group_for(repo, fallback=None):
@@ -94,6 +97,17 @@ def group_for(repo, fallback=None):
 def row_id(kind, threat, evidence):
     h = hashlib.sha256(f"{kind}|{threat}|{overlap.WS.sub(' ', evidence).strip()}".encode())
     return h.hexdigest()
+
+
+def read_jsonl_glob(root, pattern):
+    """Every file matching `pattern` under `root`, concatenated, or None if there are none."""
+    paths = sorted(Path(root).glob(pattern))
+    if not paths:
+        return None, []
+    rows = []
+    for path in paths:
+        rows += read_jsonl(path) or []
+    return rows, [p.name for p in paths]
 
 
 def read_jsonl(path):
@@ -617,18 +631,21 @@ def main():
     # ---- read the harvests
     raw = Path(args.raw)
     loaded = {}
-    for name, what in RAW_FILES.items():
-        rows = read_jsonl(raw / name)
-        loaded[name] = rows
-        print(f"  {'ok ' if rows is not None else 'MISSING'} {name:28} "
+    for pattern, what in RAW_FILES.items():
+        rows, names = read_jsonl_glob(raw, pattern)
+        loaded[pattern] = rows
+        shown = ", ".join(names) if len(names) > 1 else pattern
+        print(f"  {'ok ' if rows is not None else 'MISSING'} {shown:34} "
               f"{len(rows) if rows is not None else 0:>6}  {what}")
+        if len(names) > 1:
+            stats[f"files_merged:{pattern}"] = len(names)
     missing = [n for n, v in loaded.items() if v is None]
 
     rows = []
     rows += code_rows(loaded["ghsa_pairs.jsonl"], stats)
-    benign = loaded["mcp_benign_labelled.jsonl"]
+    benign = loaded["mcp_benign_labelled*.jsonl"]
     if benign is None and args.allow_unmeasured_negatives:
-        benign = read_jsonl(raw / UNMEASURED_NEGATIVES)
+        benign, _ = read_jsonl_glob(raw, UNMEASURED_NEGATIVES)
         if benign is not None:
             print(f"WARNING: using the UNMEASURED {UNMEASURED_NEGATIVES}. Every row in it calls "
                   "a risky sink in a server with no advisory, and whether that is a false "
@@ -638,7 +655,7 @@ def main():
             for r in benign:
                 r.setdefault("label", 0)
     rows += benign_code_rows(benign, stats)
-    rows += text_rows(loaded["tool_descriptions.jsonl"], loaded["injection_payloads.jsonl"],
+    rows += text_rows(loaded["tool_descriptions*.jsonl"], loaded["injection_payloads.jsonl"],
                       stats, rng)
     if not rows:
         sys.exit("no rows built: run the harvest stages first "

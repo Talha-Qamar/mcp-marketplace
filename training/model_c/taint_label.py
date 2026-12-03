@@ -142,10 +142,26 @@ def main():
     args = ap.parse_args()
 
     raw = Path(args.raw)
-    src = Path(args.infile) if args.infile else raw / "mcp_benign_code.jsonl"
-    dst = Path(args.outfile) if args.outfile else raw / "mcp_benign_labelled.jsonl"
-    if not src.exists():
-        sys.exit(f"{src} is missing: run `harvest_text.py tools` first.")
+    if args.infile:
+        jobs = [(Path(args.infile),
+                 Path(args.outfile) if args.outfile
+                 else raw / "mcp_benign_labelled.jsonl")]
+    else:
+        # One output per input, so a second harvest pass over a different sample of repositories is
+        # labelled too instead of being silently left unmeasured -- and the builder, which reads
+        # every mcp_benign_labelled*.jsonl, then sees both.
+        jobs = [(p, raw / p.name.replace("mcp_benign_code", "mcp_benign_labelled"))
+                for p in sorted(raw.glob("mcp_benign_code*.jsonl"))]
+    if not jobs:
+        sys.exit(f"no mcp_benign_code*.jsonl in {raw}: run `harvest_text.py tools` first.")
+    if len(jobs) > 1:
+        print(f"{len(jobs)} harvest passes to label: "
+              + ", ".join(src.name for src, _ in jobs) + "\n")
+    for src, dst in jobs:
+        label_one(src, dst, args)
+
+
+def label_one(src, dst, args):
 
     from harvest_ghsa import Api
     api = Api(args.cache, offline=True, require_auth=False)

@@ -157,7 +157,7 @@ class TestGates(BuildCase):
         self.write_unmeasured_negatives()
         proc = self.run_build()
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("MISSING mcp_benign_labelled.jsonl", proc.stdout)
+        self.assertIn("MISSING mcp_benign_labelled*.jsonl", proc.stdout)
         manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
         self.assertTrue(manifest["hard_negatives_measured"])
         self.assertNotIn("mcp_benign", manifest["totals"]["by_source"])
