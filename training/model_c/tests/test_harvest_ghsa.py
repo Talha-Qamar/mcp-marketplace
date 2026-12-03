@@ -145,6 +145,25 @@ class TestAuthFailuresAreNotCached(unittest.TestCase):
         message = "API rate limit exceeded for user ID 1 (HTTP 403)"
         self.assertFalse(any(f in message.lower() for f in Api.AUTH_ERRORS))
 
+    def test_a_network_failure_is_recognised_as_transient(self):
+        # These must never be cached. `null` in the cache is indistinguishable from "GitHub says
+        # this does not exist", so one dropped connection would become one permanently missing row
+        # with nothing to show it ever existed -- and it happens exactly when least visible, such
+        # as closing a laptop lid mid-run.
+        from harvest_ghsa import Api
+        for message in ("dial tcp: lookup api.github.com: no such host",
+                        "Get \"https://api.github.com/x\": net/http: TLS handshake timeout",
+                        "read tcp 10.0.0.1:443: connection reset by peer",
+                        "connection refused",
+                        "503 Service Unavailable"):
+            self.assertTrue(any(f in message.lower() for f in Api.TRANSIENT_ERRORS), message)
+
+    def test_a_missing_resource_is_not_transient(self):
+        # A 404 must still be cached, or every deleted repository is retried on every run forever.
+        from harvest_ghsa import Api
+        for message in ("gh: Not Found (HTTP 404)", "gh: Gone (HTTP 410)"):
+            self.assertFalse(any(f in message.lower() for f in Api.TRANSIENT_ERRORS), message)
+
 
 class TestThreatMapping(unittest.TestCase):
     def test_every_mapped_threat_exists_in_the_contract(self):

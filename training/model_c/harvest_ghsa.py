@@ -91,12 +91,24 @@ class Api:
     AUTH_ERRORS = ("not logged in", "authentication", "requires authentication", "bad credentials",
                    "gh auth login", "http 401", "401 unauthorized")
 
+    # A request that failed because the network was not there must NOT be cached. Caching it writes
+    # `null`, and `null` is indistinguishable from "GitHub says this does not exist" -- so one
+    # dropped connection becomes one row that is permanently missing, with nothing to show it ever
+    # existed. This matters most exactly when it is least visible: close the laptop lid mid-run and
+    # every request still in flight, plus every one attempted before the network comes back, would
+    # be recorded as a deleted repository.
+    TRANSIENT_ERRORS = ("could not resolve host", "connection refused", "connection reset",
+                        "network is unreachable", "no such host", "timeout", "timed out",
+                        "eof", "tls handshake", "temporary failure", "i/o timeout",
+                        "connection aborted", "broken pipe", "503", "502", "504",
+                        "service unavailable", "bad gateway", "server error")
+
     def __init__(self, cache_dir, offline=False, require_auth=True):
         self.gh = gh_path()
         self.cache = Path(cache_dir)
         self.cache.mkdir(parents=True, exist_ok=True)
         self.offline = offline
-        self.hits = self.misses = self.errors = 0
+        self.hits = self.misses = self.errors = self.transient = 0
         if require_auth and not offline:
             self.check_auth()
 
@@ -139,6 +151,16 @@ class Api:
                 sys.exit("gh lost its credentials mid-run. Nothing was cached for this request, so\n"
                          "re-run after `gh auth login` and it will resume where it stopped.\n"
                          f"  path: {path}\n  gh said: {(proc.stderr or '').strip()}")
+            if any(fragment in err for fragment in self.TRANSIENT_ERRORS):
+                if attempt < 3:
+                    wait = 5 * (attempt + 1)
+                    print(f"  network error, retrying in {wait}s: {err.strip()[:120]}",
+                          file=sys.stderr)
+                    time.sleep(wait)
+                    continue
+                # Still failing: leave the cache alone so a later run tries again for real.
+                self.transient += 1
+                return None
             # 404/410/451 are ordinary here: repos get deleted, renamed or taken down.
             self.errors += 1
             slot.write_text("null", encoding="utf-8")
@@ -229,7 +251,9 @@ def stage_advisories(api, args, excl):
     recent = sum(1 for r in out if (r.get("published_at") or "") >= "2026-10-11")
     print(f"  {recent} of them published on or after 2026-10-11 (time-disjoint from Model B "
           f"by construction)")
-    print(f"api: {api.hits} cached, {api.misses} fetched, {api.errors} refused")
+    print(f"api: {api.hits} cached, {api.misses} fetched, {api.errors} refused"
+          + (f", {api.transient} left unresolved by network errors (NOT cached; "
+             f"re-run to retry them)" if api.transient else ""))
 
 
 # ---------------------------------------------------------------------- stage: functions
@@ -397,7 +421,9 @@ def stage_functions(api, args, excl):
     print(f"\nwrote {dest}  ({len(rows)} rows, {stats['paired']} pairs)")
     for k, v in sorted(stats.items()):
         print(f"  {k:16} {v}")
-    print(f"api: {api.hits} cached, {api.misses} fetched, {api.errors} refused")
+    print(f"api: {api.hits} cached, {api.misses} fetched, {api.errors} refused"
+          + (f", {api.transient} left unresolved by network errors (NOT cached; "
+             f"re-run to retry them)" if api.transient else ""))
 
 
 def main():
