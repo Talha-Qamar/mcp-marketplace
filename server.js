@@ -34,6 +34,8 @@ app.use(session({
 // Serve static files
 const publicPath = path.join(__dirname, 'public');
 app.use(express.static(publicPath));
+// No favicon file: answer 204 so browsers do not log a 404 on every first page load.
+app.get('/favicon.ico', (req, res) => res.status(204).end());
 
 // Mount routes
 app.use('/api/auth', authRoutes);
