@@ -62,6 +62,5 @@ Per language (validation, at each run's tuned threshold), recall / ordinary flag
   JavaScript has the highest ordinary false-alarm rate (4.1%, on only 98 functions).
 
 ## Final run
-`STAGE = "final"`, `FINAL_CONFIG = "unix_r32_pair"`: 3-fold CV, out-of-fold thresholds, then one fit on the whole
-pool and a single evaluation on the locked tests. **Not started yet:** on 2026-12-03 Kaggle refused the push
-because the account's 30 h weekly GPU quota is used up. The final run needs about 4 h of GPU time.
+Done 2026-12-03 on Muhammad's Kaggle account (`muhammadbintaimur/model-b-v83`; Talha's weekly GPU quota was used
+up). Result and acceptance check: `eval/results/model_b_v83_final.md`.
