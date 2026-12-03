@@ -64,3 +64,4 @@ training/model_c/.cache/
 # count and sha256 the report quotes, so the numbers stay checkable without the rows.
 training/model_c/raw/
 training/model_c/data/*.jsonl
+training/model_c/.kaggle_upload/

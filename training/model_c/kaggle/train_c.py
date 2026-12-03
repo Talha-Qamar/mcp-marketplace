@@ -45,6 +45,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 SEED = 20261203
+# The same pin as model_c_service/requirements.txt, and for the same reason: parity_check.py
+# compares local CPU scores to this run's at 1e-3, and a tokenizer or modelling change across
+# majors is far more than enough to break that. Move this and the service's pin together, never one
+# alone. Measured on the Kaggle T4 image by the model-c-env-check kernel, 2026-12-03.
+REQUIRED_TRANSFORMERS = "5.20.2"
 BATCH_WINDOWS = 16          # windows per forward pass, not examples; a T4 holds this at 1024 tokens
 EVAL_BATCH_WINDOWS = 32
 GRAD_ACCUM_EXAMPLES = 8
@@ -58,6 +63,30 @@ ECE_BINS = 10
 
 def log(*a):
     print(f"[{time.strftime('%H:%M:%S')}]", *a, flush=True)
+
+
+def ensure_transformers(required=REQUIRED_TRANSFORMERS):
+    """Install the pinned transformers before anything imports it.
+
+    Called as the first thing in main(), because the pin is only honoured if it is in place before
+    the first import -- installing afterwards leaves the already-imported module in memory and the
+    run would train on one version while the config claims another. Nothing in this module imports
+    transformers at the top level, which is what makes that orderable."""
+    import importlib.metadata as md
+    import subprocess
+    try:
+        if md.version("transformers") == required:
+            log(f"transformers {required} already present")
+            return
+        log(f"transformers {md.version('transformers')} found, pinning to {required}")
+    except md.PackageNotFoundError:
+        log(f"transformers not installed, installing {required}")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q",
+                           f"transformers=={required}"])
+    got = md.version("transformers")
+    if got != required:
+        sys.exit(f"transformers is {got} after installing {required}; refusing to train, because "
+                 "the parity check would compare scores from two different libraries")
 
 
 # --------------------------------------------------------------------------- data
@@ -456,6 +485,7 @@ def main():
     ap.add_argument("--max-rows", type=int, default=0, help="smoke test on a slice")
     args = ap.parse_args()
 
+    ensure_transformers()
     sys.path.insert(0, str(Path(args.code).resolve()))
     import textprep
     import torch
