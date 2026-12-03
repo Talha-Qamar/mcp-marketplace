@@ -119,7 +119,7 @@
         "indicator_rule"
       ],
       "models_only": true,
-      "rationale": "A tool-poisoning score from the trained Model A at or above the fail threshold is an immediate FAIL: on the locked sets its precision at the FAIL threshold is >= 99.6% (documents/model_notes/RESULTS_model_a_v1.md). Not when the regex stand-in runs in the slot, and never for the override-phrase safety net (indicator_rule), which is deterministic wording, not a model score."
+      "rationale": "A tool-poisoning score from the trained Model A at or above the fail threshold is an immediate FAIL: on the locked test_mcptox set (10 servers never seen in training) Model A v1.3 flags 270 of 271 poisoned tools at the fail threshold with 0 false alarms on 89 benign tools (precision 100%, recall 99.6%; model_a_service/MODEL_CARD.md, Evaluation). Not when the regex stand-in runs in the slot, and never for the override-phrase safety net (indicator_rule), which is deterministic wording, not a model score."
     },
     {
       "id": "pma_at_most_review",
@@ -138,7 +138,7 @@
       ],
       "min_verdict": "REVIEW",
       "max_verdict": "REVIEW",
-      "rationale": "Model A's deterministic safety net (instruction-override or concealment wording that the model scored low, e.g. short blunt injections) always reaches a human and never FAILs on its own (HANDOFF_MODEL_A.md)."
+      "rationale": "Model A's deterministic safety net (instruction-override or concealment wording that the model scored low, e.g. short blunt injections) always reaches a human and never FAILs on its own (model_a_service/MODEL_CARD.md, How the marketplace uses it)."
     },
     {
       "id": "metadata_mismatch_review",
