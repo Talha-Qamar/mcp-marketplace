@@ -16,6 +16,7 @@ produced each one is given beside it.
 | Overlap check against A v1/v1.1 and B v8.2 | **done** — `overlap.py`, 33 tests, live run on all 53,575 B rows |
 | Advisory index | **done** — 1,915 advisories, `raw/ghsa_index.jsonl` (see §3.4) |
 | Advisory code pairs | **running** — resolving each advisory to its fix commit |
+| Hard-negative labelling | **built, not yet run** — `taint_label.py`, waits on the tools harvest |
 | Benign tool descriptions and sink functions | **running** |
 | Overlap check against A **v1.2** and B **v8.3** | **blocked** — both datasets return 403 for `syed0408` |
 | Folds, balance, `data/` | **blocked by the two above**; the builder refuses to run (see §5) |
@@ -303,18 +304,44 @@ the carrier up front is both cheaper and what was actually meant.
 
 ---
 
-## 6. Two things worth stating plainly
+## 6. Three things worth stating plainly
 
 **The hard negatives matter more than the advisory pairs.** Mid-1 measured 15 of 23 popular benign
 servers landing in REVIEW, almost always on a function that merely *looks* like a sink. Advisory
 pairs teach "fixed or not". Functions that call `subprocess.run` or `cursor.execute` and are
 perfectly safe teach "flagged but fine", which is the judgement the REVIEW queue actually needs. So
-those negatives are selected by the project's **own** sink tables, not a list invented here: the
+those negatives are *selected* by the project's **own** sink tables, not a list invented here: the
 Python table is imported from `ast_taint_analyzer/src/ast_taint/config.py`, so a hard negative is by
 construction a function that analyzer would flag. The JS/TS table is transcribed from
 `src/mcpsecure/analyzers/builtin/ts_taint.js`, and four tests read that file and fail if the
 transcription drifts. One of them caught the transcription already missing 15 of the 42 `fs` sink
 names.
+
+**And they are *labelled* by measurement, not by assumption** (`taint_label.py`). Selecting a
+function that calls a sink is not the same as knowing the claim against it is false. Every one of
+these comes from a server with no advisory, and the plan's rule — label it a false positive — rests
+on "no advisory means not vulnerable". MCP servers are famously under-audited and Mid-1 found real
+problems in them, so that assumption is weak, and labelling a genuine `os.system(tool_input)` as
+safe would teach Model C to approve what it exists to catch. So the project's analyzers are asked
+instead, and the answer splits three ways:
+
+| verdict | label | what it means |
+|---|---|---|
+| `not_reachable` | 0 | tool input never reaches the sink: literal arguments, a parameterized query, a helper nothing calls. A true false positive, and the most useful kind — a lexical scanner still flags it. |
+| `sanitized` | 0 | it reaches the sink through `shlex.quote`, `execFile` with an array and `shell: false`, or `path.resolve` plus a containment check. A harder negative still. |
+| `reachable_unsanitized` | **none** | it looks genuinely exploitable. **Excluded, not labelled either way.** Calling it 0 teaches approval of real vulnerabilities; calling it 1 asserts a vulnerability nobody has confirmed. |
+
+The size of that third group is a result in its own right, and `RESULTS_model_c_v1.md` should quote
+it: it is the share of published MCP servers where an analyzer's claim appears to be **true**. The
+builder will not accept unmeasured negatives at all without `--allow-unmeasured-negatives`, which
+records `hard_negatives_measured: false` in `MANIFEST.json`.
+
+**Whole files are analysed, not functions, and that was learned the hard way.** Both analyzers
+resolve sink names through the file's imports. Handed a function on its own, the TS analyzer cannot
+resolve `cp.execSync` without the `require` and reports nothing; the Python one misses an aliased
+import such as `sp.run`. Either way the row comes back *falsely clean* — on exactly the rows where
+being wrong costs the most. Two tests pin the difference. The whole file is re-read from the
+harvest's API cache, so the correction costs no requests.
 
 **Preference manipulation (PMA) is not covered.** The plan allows one exception to "no
 self-written training examples" for a small hand-written PMA set. A set small enough to hand-write
@@ -335,13 +362,17 @@ python build_exclusions.py <a_v1_dir> <a_v11_dir> <b_v8_dir>   # exclusions.json
 python harvest_text.py catalogs                                 # catalog_exclusions.json
 python harvest_text.py injections                               # injection_payloads.jsonl
 python harvest_text.py registry                                 # registry_servers.jsonl (long)
-gh auth login                                                   # then the two blocked stages:
-python harvest_ghsa.py advisories --since 2024-01-01
-python harvest_ghsa.py functions
-python harvest_text.py tools --limit 400
+gh auth login                                                   # then the GitHub stages:
+python harvest_ghsa.py advisories --since 2024-01-01            # ghsa_index.jsonl
+python harvest_ghsa.py functions                                # ghsa_pairs.jsonl
+python harvest_text.py tools --limit 400                        # tool_descriptions + mcp_benign_code
+python taint_label.py                                           # mcp_benign_labelled.jsonl (no API calls)
 python build_c_dataset.py --reference <a_v1_dir> <a_v11_dir> <b_v8_dir>
-python -m unittest discover -s tests                            # 248 tests
+python -m unittest discover -s tests                            # 289 tests
 ```
+
+`taint_label.py` needs `node` on PATH for the JS/TS half; it reads every file back out of
+`.cache/`, so it makes no API calls and can be re-run freely while thresholds are being chosen.
 
 `raw/` and `data/*.jsonl` are not in git: they are third-party code under their own licences, and
 tens of megabytes. `data/MANIFEST.json` is committed and carries every count and sha256 this report
