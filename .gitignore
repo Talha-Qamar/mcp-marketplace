@@ -33,6 +33,9 @@ docs/
 .DS_Store
 __MACOSX/
 *.log
+# ...except a training run's own logs, which are kept as report provenance: a run that
+# dies before final_report.json leaves its log as the only record of the sweep.
+!training/model_c/runs/**/*.log
 .env
 .env.*
 
