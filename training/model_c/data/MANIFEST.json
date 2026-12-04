@@ -3,211 +3,213 @@
  "folds": 3,
  "files": {
   "fold0.jsonl": {
-   "rows": 1500,
-   "positives": 750,
+   "rows": 1431,
+   "positives": 689,
    "by_kind": {
-    "code": 468,
-    "text": 1032
+    "code": 413,
+    "text": 1018
    },
    "by_threat": {
-    "code_injection": 126,
-    "command_injection": 42,
-    "path_traversal": 106,
-    "sql_injection": 6,
-    "ssrf": 130,
-    "tool_poisoning": 1032,
-    "unsafe_deserialization": 58
+    "code_injection": 106,
+    "command_injection": 52,
+    "path_traversal": 86,
+    "sql_injection": 53,
+    "ssrf": 92,
+    "tool_poisoning": 1018,
+    "unsafe_deserialization": 24
    },
    "by_source": {
-    "ghsa_post_fix": 126,
-    "ghsa_pre_fix": 234,
-    "mcp_benign": 108,
-    "mcp_description_clean": 516,
-    "mcp_description_poisoned": 516
+    "ghsa_post_fix": 94,
+    "ghsa_pre_fix": 180,
+    "mcp_benign": 139,
+    "mcp_description_clean": 509,
+    "mcp_description_poisoned": 509
    },
    "by_language": {
-    "javascript": 68,
-    "python": 329,
-    "typescript": 71
+    "javascript": 89,
+    "python": 277,
+    "typescript": 47
    },
-   "groups": 87,
-   "sha256": "9e8572c0be08fa1298bfa9e2f189595490e5be1df3eb46c96e708874009964fc",
-   "bytes": 3508517
+   "groups": 88,
+   "sha256": "dd82dbb7593383df7a75aafa5921f81c9daf2943b5ed550e09f0a5d89ce20f6e",
+   "bytes": 3588951
   },
   "fold1.jsonl": {
-   "rows": 1494,
-   "positives": 709,
+   "rows": 1509,
+   "positives": 704,
    "by_kind": {
-    "code": 462,
-    "text": 1032
-   },
-   "by_threat": {
-    "code_injection": 144,
-    "command_injection": 24,
-    "path_traversal": 78,
-    "sql_injection": 76,
-    "ssrf": 114,
-    "tool_poisoning": 1032,
-    "unsafe_deserialization": 26
-   },
-   "by_source": {
-    "ghsa_post_fix": 102,
-    "ghsa_pre_fix": 193,
-    "mcp_benign": 167,
-    "mcp_description_clean": 516,
-    "mcp_description_poisoned": 516
-   },
-   "by_language": {
-    "javascript": 165,
-    "python": 267,
-    "typescript": 30
-   },
-   "groups": 84,
-   "sha256": "1be52e6ec183708dd57a609b05d46f6729893c7f173dc19ab352feb7a1831ef7",
-   "bytes": 3785708
-  },
-  "fold2.jsonl": {
-   "rows": 1358,
-   "positives": 679,
-   "by_kind": {
-    "code": 326,
-    "text": 1032
+    "code": 493,
+    "text": 1016
    },
    "by_threat": {
     "code_injection": 128,
-    "command_injection": 18,
-    "path_traversal": 80,
-    "sql_injection": 12,
-    "ssrf": 84,
-    "tool_poisoning": 1032,
-    "unsafe_deserialization": 4
+    "command_injection": 60,
+    "path_traversal": 94,
+    "sql_injection": 101,
+    "ssrf": 100,
+    "tool_poisoning": 1016,
+    "unsafe_deserialization": 10
    },
    "by_source": {
-    "ghsa_post_fix": 95,
-    "ghsa_pre_fix": 163,
-    "mcp_benign": 68,
-    "mcp_description_clean": 516,
-    "mcp_description_poisoned": 516
+    "ghsa_post_fix": 117,
+    "ghsa_pre_fix": 196,
+    "mcp_benign": 180,
+    "mcp_description_clean": 508,
+    "mcp_description_poisoned": 508
    },
    "by_language": {
-    "javascript": 144,
-    "python": 170,
-    "typescript": 12
+    "javascript": 192,
+    "python": 257,
+    "typescript": 44
    },
-   "groups": 91,
-   "sha256": "202e357fda504710980c2d025e1f430490c92a78df919c8c6d86aa19862ba6d6",
-   "bytes": 3105566
+   "groups": 71,
+   "sha256": "416a6ed0665ebebac3e632f7f4612434d71cdd2ab22cd058af5e77911ac2188e",
+   "bytes": 3854944
   },
-  "test_locked.jsonl": {
-   "rows": 1543,
-   "positives": 488,
+  "fold2.jsonl": {
+   "rows": 1356,
+   "positives": 678,
    "by_kind": {
-    "code": 1047,
-    "text": 496
+    "code": 338,
+    "text": 1018
    },
    "by_threat": {
-    "code_injection": 102,
-    "command_injection": 141,
-    "path_traversal": 196,
-    "sql_injection": 121,
-    "ssrf": 421,
-    "tool_poisoning": 496,
-    "unsafe_deserialization": 66
+    "code_injection": 92,
+    "command_injection": 16,
+    "path_traversal": 86,
+    "sql_injection": 8,
+    "ssrf": 118,
+    "tool_poisoning": 1018,
+    "unsafe_deserialization": 18
    },
    "by_source": {
-    "ghsa_post_fix": 240,
-    "ghsa_pre_fix": 240,
-    "mcp_benign": 567,
-    "mcp_description_clean": 248,
-    "mcp_description_poisoned": 248
+    "ghsa_post_fix": 87,
+    "ghsa_pre_fix": 169,
+    "mcp_benign": 82,
+    "mcp_description_clean": 509,
+    "mcp_description_poisoned": 509
    },
    "by_language": {
-    "javascript": 168,
-    "python": 715,
-    "typescript": 164
+    "javascript": 135,
+    "python": 186,
+    "typescript": 17
    },
-   "groups": 50,
-   "sha256": "c71a8ea5f57ec55eb57d3d7fc63051cc9f01bf4a174774d9bd0d71996bce04bd",
-   "bytes": 5223183
+   "groups": 90,
+   "sha256": "e99ced0afd5bf6e3f833e7e268f876b914b83472ec25729859ddbb74017ef6c1",
+   "bytes": 3399795
+  },
+  "test_locked.jsonl": {
+   "rows": 1303,
+   "positives": 353,
+   "by_kind": {
+    "code": 763,
+    "text": 540
+   },
+   "by_threat": {
+    "code_injection": 88,
+    "command_injection": 95,
+    "path_traversal": 73,
+    "sql_injection": 98,
+    "ssrf": 362,
+    "tool_poisoning": 540,
+    "unsafe_deserialization": 47
+   },
+   "by_source": {
+    "ghsa_post_fix": 52,
+    "ghsa_pre_fix": 83,
+    "mcp_benign": 628,
+    "mcp_description_clean": 270,
+    "mcp_description_poisoned": 270
+   },
+   "by_language": {
+    "javascript": 125,
+    "python": 629,
+    "typescript": 9
+   },
+   "groups": 47,
+   "sha256": "d17f3af9fdcdd478d3cc6940fc5ee3282cf3c6095d4b5b0a0520b7b0589eb43f",
+   "bytes": 2905622
   }
  },
  "totals": {
-  "rows": 5895,
-  "positives": 2626,
+  "rows": 5599,
+  "positives": 2424,
   "by_kind": {
-   "code": 2303,
+   "code": 2007,
    "text": 3592
   },
   "by_threat": {
-   "code_injection": 500,
-   "command_injection": 225,
-   "path_traversal": 460,
-   "sql_injection": 215,
-   "ssrf": 749,
+   "code_injection": 414,
+   "command_injection": 223,
+   "path_traversal": 339,
+   "sql_injection": 260,
+   "ssrf": 672,
    "tool_poisoning": 3592,
-   "unsafe_deserialization": 154
+   "unsafe_deserialization": 99
   },
   "by_source": {
-   "ghsa_post_fix": 563,
-   "ghsa_pre_fix": 830,
-   "mcp_benign": 910,
+   "ghsa_post_fix": 350,
+   "ghsa_pre_fix": 628,
+   "mcp_benign": 1029,
    "mcp_description_clean": 1796,
    "mcp_description_poisoned": 1796
   },
   "by_language": {
-   "javascript": 545,
-   "python": 1481,
-   "typescript": 277
+   "javascript": 541,
+   "python": 1349,
+   "typescript": 117
   },
-  "groups": 312
+  "groups": 296
  },
  "before_balance": {
-  "rows": 7857,
-  "positives": 2626,
+  "rows": 7454,
+  "positives": 2424,
   "by_kind": {
-   "code": 4265,
+   "code": 3862,
    "text": 3592
   },
   "by_threat": {
-   "code_injection": 559,
-   "command_injection": 532,
-   "path_traversal": 632,
-   "sql_injection": 296,
-   "ssrf": 1921,
+   "code_injection": 497,
+   "command_injection": 502,
+   "path_traversal": 496,
+   "sql_injection": 290,
+   "ssrf": 1815,
    "tool_poisoning": 3592,
-   "unsafe_deserialization": 325
+   "unsafe_deserialization": 262
   },
   "by_source": {
-   "ghsa_post_fix": 789,
-   "ghsa_pre_fix": 830,
+   "ghsa_post_fix": 588,
+   "ghsa_pre_fix": 628,
    "mcp_benign": 2646,
    "mcp_description_clean": 1796,
    "mcp_description_poisoned": 1796
   },
   "by_language": {
-   "javascript": 804,
-   "python": 3084,
-   "typescript": 377
+   "javascript": 790,
+   "python": 2885,
+   "typescript": 187
   },
-  "groups": 337
+  "groups": 314
  },
  "stats": {
-  "balance_drop": 1962,
+  "balance_drop": 1855,
   "code_length_drop": 22,
   "comments_kept": 738,
+  "dropped_by_key_list": 403,
   "duplicate_carrier_description": 77,
   "formatter_notes": 1122,
-  "half_pairs_demoted_to_singles": 179,
-  "hard_negatives_kept:fold0": 116,
-  "hard_negatives_kept:fold1": 96,
-  "hard_negatives_kept:fold2": 81,
+  "half_pairs_demoted_to_singles": 113,
+  "hard_negatives_kept:fold0": 90,
+  "hard_negatives_kept:fold1": 97,
+  "hard_negatives_kept:fold2": 85,
   "internal_duplicate": 1227,
   "label_conflict": 105,
   "leak_check_rows": 7857,
-  "one_sided:sql_injection:fold1": 76,
-  "pairs_kept:fold0": 634,
-  "pairs_kept:fold1": 613,
-  "pairs_kept:fold2": 598,
+  "one_sided:sql_injection:fold0": 53,
+  "one_sided:sql_injection:fold1": 101,
+  "pairs_kept:fold0": 599,
+  "pairs_kept:fold1": 607,
+  "pairs_kept:fold2": 593,
   "text_length_drop": 36,
   "unmeasured or exploitable: reachable_unsanitized": 480,
   "unmeasured or exploitable: unknown": 36
@@ -215,6 +217,31 @@
  "missing_sources": [],
  "declared_sources_verified": true,
  "hard_negatives_measured": true,
+ "dropped_by_key_list": {
+  "owner named in a key list: openclaw": 140,
+  "owner named in a key list: apache": 84,
+  "owner named in a key list: pypa": 31,
+  "owner named in a key list: huggingface": 21,
+  "owner named in a key list: qwed-ai": 16,
+  "owner named in a key list: ether": 14,
+  "owner named in a key list: aws": 14,
+  "owner named in a key list: hkuds": 10,
+  "owner named in a key list: microsoft": 8,
+  "repo named in a key list: labs64/netlicensing-mcp": 8,
+  "owner named in a key list: sqlalchemy": 7,
+  "owner named in a key list: vitejs": 7,
+  "owner named in a key list: angular": 6,
+  "owner named in a key list: koxudaxi": 6,
+  "owner named in a key list: prefecthq": 6,
+  "owner named in a key list: facebook": 5,
+  "owner named in a key list: agentfront": 4,
+  "owner named in a key list: modelscope": 4,
+  "repo named in a key list: yuna0x0/hackmd-mcp": 4,
+  "repo named in a key list: zereight/gitlab-mcp": 2,
+  "owner named in a key list: anthropics": 2,
+  "owner named in a key list: humansignal": 2,
+  "owner named in a key list: jupyter": 2
+ },
  "empty_class_folds": [],
  "classes_absent_from_locked_test": [],
  "reference_dirs": [
