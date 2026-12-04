@@ -303,5 +303,80 @@ class TestServingContract(unittest.TestCase):
         self.assertEqual(tc.FPR_FOR_RECALL, 0.05)
 
 
+class TestResolveDir(unittest.TestCase):
+    """Finding the data directory by its contents.
+
+    Kernel version 1 came out of the queue after hours and died in 1.06 seconds on
+    `--data is not a directory: /kaggle/input/model-c-data`, while the kernel's own
+    dataset_sources named that dataset and `kaggle datasets status` said `ready`. The old check
+    could only report the path it wanted, so the message accused the one thing that was already
+    true, and disproving it cost another queue wait.
+    """
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        self.saved = tc.KAGGLE_INPUT
+        self.addCleanup(lambda: setattr(tc, "KAGGLE_INPUT", self.saved))
+
+    def mount(self, name, *files):
+        d = self.root / name
+        d.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            (d / f).write_text("x", encoding="utf-8")
+        return d
+
+    def test_the_preferred_directory_wins_when_it_holds_the_marker(self):
+        d = self.mount("model-c-data", "fold0.jsonl")
+        tc.KAGGLE_INPUT = self.root
+        self.assertEqual(tc.resolve_dir("--data", str(d), "fold0.jsonl"), d)
+
+    def test_a_directory_that_exists_but_lacks_the_marker_is_not_accepted(self):
+        # The old check only asked `is_dir()`, so an empty mount passed it and the run failed
+        # later, on a missing file, with no hint that the dataset was the wrong one.
+        empty = self.mount("model-c-data")
+        real = self.mount("model-c-data-v2", "fold0.jsonl")
+        tc.KAGGLE_INPUT = self.root
+        self.assertEqual(tc.resolve_dir("--data", str(empty), "fold0.jsonl"), real)
+
+    def test_a_dataset_mounted_under_another_name_is_found(self):
+        real = self.mount("model-c-data-2026", "fold0.jsonl")
+        tc.KAGGLE_INPUT = self.root
+        self.assertEqual(tc.resolve_dir("--data", "/kaggle/input/model-c-data", "fold0.jsonl"),
+                         real)
+
+    def test_nothing_mounted_says_so_and_lists_what_is_there(self):
+        self.mount("some-other-dataset", "unrelated.csv")
+        tc.KAGGLE_INPUT = self.root
+        with self.assertRaises(SystemExit) as cm:
+            tc.resolve_dir("--data", "/kaggle/input/model-c-data", "fold0.jsonl")
+        msg = str(cm.exception)
+        # The listing is the whole point: it distinguishes "not attached" from "attached under a
+        # different name" without spending a second queue wait to find out which.
+        self.assertIn("some-other-dataset", msg)
+        self.assertIn("kernel-only", msg)
+
+    def test_two_candidates_refuse_to_guess(self):
+        self.mount("a", "fold0.jsonl")
+        self.mount("b", "fold0.jsonl")
+        tc.KAGGLE_INPUT = self.root
+        with self.assertRaises(SystemExit) as cm:
+            tc.resolve_dir("--data", "/kaggle/input/model-c-data", "fold0.jsonl")
+        self.assertIn("ambiguous", str(cm.exception))
+
+    def test_off_kaggle_the_error_does_not_talk_about_kaggle_mounts(self):
+        tc.KAGGLE_INPUT = self.root / "does-not-exist"
+        with self.assertRaises(SystemExit) as cm:
+            tc.resolve_dir("--data", str(self.root / "nope"), "fold0.jsonl")
+        self.assertIn("not a Kaggle kernel", str(cm.exception))
+
+    def test_the_code_directory_uses_its_own_marker(self):
+        d = self.mount("model-c-data", "textprep.py")
+        tc.KAGGLE_INPUT = self.root
+        self.assertEqual(tc.resolve_dir("--code", str(d), "textprep.py"), d)
+
+
 if __name__ == "__main__":
     unittest.main()

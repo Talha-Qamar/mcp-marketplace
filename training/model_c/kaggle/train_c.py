@@ -86,6 +86,48 @@ def log(*a):
     print(f"[{time.strftime('%H:%M:%S')}]", *a, flush=True)
 
 
+KAGGLE_INPUT = Path("/kaggle/input")
+
+
+def resolve_dir(flag, preferred, marker):
+    """Find the directory holding `marker`, by contents rather than by name.
+
+    Version 1 of the kernel died after 1.06 seconds on `--data is not a directory:
+    /kaggle/input/model-c-data`, with the dataset listed in the kernel's own `dataset_sources` and
+    `kaggle datasets status` reporting `ready`. A dataset created and a kernel pushed in the same
+    breath can come out of the queue with nothing mounted, because the dataset was still being
+    processed when the kernel was pushed.
+
+    Two things follow. Looking for the file actually needed survives a dataset that mounted under
+    another name, which a hardcoded path cannot. And when it genuinely is not there, the error
+    lists what *is* under /kaggle/input: "attach the dataset to the kernel" is useless advice when
+    the metadata already says it is attached, and a wrong diagnosis here costs another queue wait
+    to disprove."""
+    p = Path(preferred)
+    if (p / marker).is_file():
+        return p
+
+    found = sorted(d for d in KAGGLE_INPUT.iterdir()
+                   if d.is_dir() and (d / marker).is_file()) if KAGGLE_INPUT.is_dir() else []
+    if len(found) == 1:
+        log(f"{flag}: {marker} is not in {p}, found it in {found[0]}")
+        return found[0]
+
+    why = [f"{flag}: found no directory holding {marker}", f"  looked in {p}"]
+    if len(found) > 1:
+        why.append(f"  {len(found)} candidates, so it is ambiguous -- pass {flag} explicitly: "
+                   + ", ".join(str(d) for d in found))
+    elif KAGGLE_INPUT.is_dir():
+        mounted = sorted(d.name for d in KAGGLE_INPUT.iterdir())
+        why.append(f"  {KAGGLE_INPUT} holds {mounted if mounted else 'nothing'}")
+        why.append("  if that is empty, the dataset did not mount: check `kaggle datasets status`"
+                   " says ready, then re-push the kernel alone (push.py --kernel-only)")
+    else:
+        why.append(f"  {KAGGLE_INPUT} does not exist, so this is not a Kaggle kernel -- pass "
+                   f"{flag} explicitly")
+    sys.exit("\n".join(why))
+
+
 def ensure_transformers(required=REQUIRED_TRANSFORMERS):
     """Install the pinned transformers before anything imports it.
 
@@ -531,20 +573,17 @@ def main():
                     help="smoke test on a slice of each split")
     args = ap.parse_args()
 
-    for name, where in (("--data", args.data), ("--code", args.code)):
-        if not Path(where).is_dir():
-            sys.exit(f"{name} is not a directory: {where}\n"
-                     "  On Kaggle this should be /kaggle/input/model-c-data; attach the dataset to "
-                     "the kernel.\n  Locally, pass --data and --code explicitly.")
+    data_dir = resolve_dir("--data", args.data, "fold0.jsonl")
+    code_dir = resolve_dir("--code", args.code, "textprep.py")
     ensure_transformers()
-    sys.path.insert(0, str(Path(args.code).resolve()))
+    sys.path.insert(0, str(code_dir.resolve()))
     import textprep
     import torch
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     log(f"device {device}; transformers", __import__("transformers").__version__)
 
-    data = Path(args.data)
+    data = data_dir
     folds = [read_jsonl(data / f"fold{k}.jsonl") for k in range(3)]
     locked = read_jsonl(data / "test_locked.jsonl")
     if args.max_rows:

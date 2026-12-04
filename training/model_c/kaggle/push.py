@@ -22,6 +22,7 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -67,6 +68,28 @@ def kaggle(*args, check=True):
     return proc.returncode, out
 
 
+def wait_ready(dataset_id, timeout=1200):
+    """Block until the dataset has finished processing, before the kernel is pushed.
+
+    This is what killed version 1. `datasets create` returns when Kaggle has accepted the files,
+    not when they are usable, and the kernel was pushed in that window: it sat in the queue for
+    hours and then died in 1.06 seconds on an empty /kaggle/input, with its own dataset_sources
+    correctly set and `datasets status` reporting `ready` long before the run started. The upload
+    and the push are ordered now rather than merely adjacent."""
+    waited = 0
+    while waited < timeout:
+        rc, out = kaggle("datasets", "status", dataset_id, check=False)
+        low = out.lower()
+        if rc == 0 and "ready" in low:
+            return
+        if "error" in low or "fail" in low:
+            sys.exit(f"{dataset_id} failed to process: {out.strip()}")
+        time.sleep(15)
+        waited += 15
+    sys.exit(f"{dataset_id} was still not ready after {timeout}s; check it in the web UI before "
+             "pushing the kernel, or the run will queue and then fail on an empty /kaggle/input")
+
+
 def rewrite_kernel_metadata(owner):
     """Point kernel-metadata.json at `owner`, so the account lives in one place.
 
@@ -90,6 +113,10 @@ def main():
     ap.add_argument("--owner", default=OWNER,
                     help="Kaggle account that owns the dataset and kernel")
     ap.add_argument("--message", default=None, help="version note for the dataset")
+    ap.add_argument("--kernel-only", action="store_true",
+                    help="re-push the kernel against the dataset already up there. Use this to "
+                         "retry a failed run: versioning the dataset again would re-upload 23 MB "
+                         "and start it processing a second time, for no change in its contents")
     args = ap.parse_args()
 
     global DATASET_ID
@@ -149,12 +176,17 @@ def main():
         print(f"  kaggle kernels push -p {HERE}")
         return
 
-    rc, _ = kaggle("datasets", "status", DATASET_ID, check=False)
-    if rc == 0:
-        kaggle("datasets", "version", "-p", str(stage), "--dir-mode", "zip",
-               "-m", args.message or "model-c-v1 data")
-    else:
-        kaggle("datasets", "create", "-p", str(stage), "--dir-mode", "zip")
+    if not args.kernel_only:
+        rc, _ = kaggle("datasets", "status", DATASET_ID, check=False)
+        if rc == 0:
+            kaggle("datasets", "version", "-p", str(stage), "--dir-mode", "zip",
+                   "-m", args.message or "model-c-v1 data")
+        else:
+            kaggle("datasets", "create", "-p", str(stage), "--dir-mode", "zip")
+
+    # Always, including --kernel-only: the kernel must not be pushed against a dataset that is
+    # still processing. See wait_ready.
+    wait_ready(DATASET_ID)
     kaggle("kernels", "push", "-p", str(HERE))
     print(f"\npushed. Watch it with:  kaggle kernels status {args.owner}/model-c-v1")
 
