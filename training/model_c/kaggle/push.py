@@ -17,6 +17,7 @@ rather than an auth-method one. OAuth `credentials.json` is what works.
 """
 import argparse
 import hashlib
+import os
 import json
 import shutil
 import subprocess
@@ -28,7 +29,11 @@ MODEL_C = HERE.parent
 REPO = MODEL_C.parents[1]
 SERVICE = REPO / "model_c_service"
 
-DATASET_ID = "syed0408/model-c-data"
+# The Kaggle account. Set KAGGLE_OWNER, or pass --owner, to move everything to another account:
+# the dataset id, the kernel's id and the kernel's dataset_sources all follow from it, so switching
+# accounts is one value rather than three files to remember.
+OWNER = os.environ.get("KAGGLE_OWNER", "syed0408")
+DATASET_ID = f"{OWNER}/model-c-data"
 
 # Code the kernel imports, and where it comes from. The kernel adds the dataset directory to
 # sys.path, so these sit beside the data rather than in a package.
@@ -62,13 +67,35 @@ def kaggle(*args, check=True):
     return proc.returncode, out
 
 
+def rewrite_kernel_metadata(owner):
+    """Point kernel-metadata.json at `owner`, so the account lives in one place.
+
+    The kernel id and its dataset_sources both carry the account name, and a mismatch between them
+    fails at push time with a message about the dataset rather than about the account."""
+    path = HERE / "kernel-metadata.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    before = (meta["id"], list(meta.get("dataset_sources") or []))
+    meta["id"] = f"{owner}/model-c-v1"
+    meta["dataset_sources"] = [f"{owner}/model-c-data"]
+    if (meta["id"], meta["dataset_sources"]) != before:
+        path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        print(f"kernel-metadata.json -> {meta['id']}, data {meta['dataset_sources'][0]}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", default=str(MODEL_C / "data"))
     ap.add_argument("--stage", default=str(MODEL_C / ".kaggle_upload"))
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--owner", default=OWNER,
+                    help="Kaggle account that owns the dataset and kernel")
     ap.add_argument("--message", default=None, help="version note for the dataset")
     args = ap.parse_args()
+
+    global DATASET_ID
+    if args.owner != OWNER:
+        DATASET_ID = f"{args.owner}/model-c-data"
+    rewrite_kernel_metadata(args.owner)
 
     data = Path(args.data)
     missing = [f for f in DATA_FILES if not (data / f).exists()]
