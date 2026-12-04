@@ -1,5 +1,5 @@
 {
-  "id": "syed0408/model-c-v1",
+  "id": "muhammadbintaimur/model-c-v1",
   "title": "model-c-v1",
   "code_file": "train_c.py",
   "language": "python",
@@ -12,7 +12,7 @@
     "gpu"
   ],
   "dataset_sources": [
-    "syed0408/model-c-data"
+    "muhammadbintaimur/model-c-data"
   ],
   "kernel_sources": [],
   "competition_sources": [],

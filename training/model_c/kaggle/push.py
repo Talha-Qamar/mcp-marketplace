@@ -156,7 +156,7 @@ def main():
     else:
         kaggle("datasets", "create", "-p", str(stage), "--dir-mode", "zip")
     kaggle("kernels", "push", "-p", str(HERE))
-    print("\npushed. Watch it with:  kaggle kernels status syed0408/model-c-v1")
+    print(f"\npushed. Watch it with:  kaggle kernels status {args.owner}/model-c-v1")
 
 
 if __name__ == "__main__":
