@@ -14,6 +14,20 @@ Auth note for this account: `~/.kaggle/kaggle.json` must stay renamed to `kaggle
 Its presence makes the CLI report `auth_method: LEGACY_API_KEY`, which Kaggle no longer accepts for
 kernel push or list -- `status` keeps working, so the failure looks like a permissions problem
 rather than an auth-method one. OAuth `credentials.json` is what works.
+
+The OAuth access token lasts **three hours** and the CLI does not refresh it, despite storing a
+refresh_token: `kaggle auth print-access-token` returns the stale token and exits 0, leaving
+`access_token_expiration` untouched. Only `kaggle auth login` renews it. This matters because a
+training run outlives the token, and each endpoint lies about it differently:
+
+    kernels status  ->  "Permission 'kernels.get' was denied ... most likely a wrong kernel slug"
+    kernels list    ->  "Authentication required to call the Kaggle API"   (the only honest one)
+    datasets list   ->  "No datasets found"                                (silently WRONG)
+
+That last one is the dangerous one. It is the same trap as the legacy-key case above: an auth
+failure wearing the shape of a legitimate answer. Checked on its own it reads as an empty account
+or a deleted dataset. Check `access_token_expiration` in credentials.json before believing any of
+the three.
 """
 import argparse
 import hashlib
