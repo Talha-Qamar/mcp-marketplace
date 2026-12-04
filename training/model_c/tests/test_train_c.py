@@ -380,3 +380,71 @@ class TestResolveDir(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReconcileThresholds(unittest.TestCase):
+    """The crossing that ended the first full run, and the rule that resolves it.
+
+    The 200-row smoke run produced t_c 0.6459 / t_r 0.1763 and was fine. The 8,069-row run
+    produced t_c 0.5255 / t_r 0.6109 -- crossed -- because confirm precision and reject NPV both
+    held through the middle of the range, so each threshold ran past the other. decisions() tests
+    confirm first, so a crossed pair never returns "uncertain" and silently reports the ambiguous
+    middle as confirmed. These tests pin the rule that turns the overlap into the band.
+    """
+
+    def test_disjoint_pair_is_left_alone(self):
+        t_c, t_r, overlap = tc.reconcile_thresholds(0.6459, 0.1763, [0.1, 0.5, 0.9])
+        self.assertEqual((t_c, t_r), (0.6459, 0.1763))
+        self.assertIsNone(overlap)
+
+    def test_crossed_pair_is_swapped_so_the_overlap_becomes_the_band(self):
+        t_c, t_r, overlap = tc.reconcile_thresholds(0.5255, 0.6109, [0.1, 0.55, 0.9])
+        self.assertEqual((t_c, t_r), (0.6109, 0.5255))
+        self.assertTrue(overlap["crossed"])
+        self.assertEqual(overlap["fitted_t_c"], 0.5255)
+        self.assertEqual(overlap["fitted_t_r"], 0.6109)
+
+    def test_the_result_always_satisfies_the_services_validator(self):
+        for t_c, t_r in ((0.5255, 0.6109), (0.6459, 0.1763), (0.5, 0.5)):
+            got_c, got_r, _ = tc.reconcile_thresholds(t_c, t_r, [0.1, 0.3, 0.5, 0.7, 0.9])
+            self.assertTrue(0.0 <= got_r < got_c <= 1.0,
+                            f"reconciling ({t_c}, {t_r}) gave an invalid pair ({got_c}, {got_r})")
+
+    def test_equal_thresholds_get_a_band_rather_than_a_zero_width_one(self):
+        t_c, t_r, overlap = tc.reconcile_thresholds(0.5, 0.5, [0.2, 0.4, 0.5, 0.8])
+        self.assertEqual(t_c, 0.5)
+        self.assertEqual(t_r, 0.4)        # the next score below, not 0.5
+        self.assertLess(t_r, t_c)
+        self.assertIn("zero-width", overlap["rule"])
+
+    def test_equal_thresholds_with_nothing_below_refuse_to_invent_a_band(self):
+        with self.assertRaises(SystemExit):
+            tc.reconcile_thresholds(0.3, 0.3, [0.3, 0.5, 0.9])
+
+    def test_swapping_cannot_lower_either_achieved_metric(self):
+        """The point of the rule: each decision set loses only its most ambiguous edge."""
+        labels = [0] * 60 + [1] * 60
+        probs = [i / 119 for i in range(120)]
+        fitted_c, fitted_r = 0.4, 0.6        # deliberately crossed
+        t_c, t_r, overlap = tc.reconcile_thresholds(fitted_c, fitted_r, probs)
+        self.assertIsNotNone(overlap)
+
+        def achieved(tc_, tr_):
+            dec = tc.decisions(probs, tc_, tr_)
+            conf = [y for y, d in zip(labels, dec) if d == "confirm"]
+            rej = [y for y, d in zip(labels, dec) if d == "reject"]
+            return (sum(conf) / len(conf) if conf else 1.0,
+                    sum(1 for y in rej if y == 0) / len(rej) if rej else 1.0)
+
+        before_p, before_n = achieved(fitted_c, fitted_r)
+        after_p, after_n = achieved(t_c, t_r)
+        self.assertGreaterEqual(after_p, before_p)
+        self.assertGreaterEqual(after_n, before_n)
+
+    def test_crossed_pair_stops_returning_everything_as_a_decision(self):
+        """A crossed pair has no uncertain band at all; the reconciled pair does."""
+        probs = [i / 99 for i in range(100)]
+        crossed = tc.decisions(probs, 0.4, 0.6)
+        self.assertEqual(crossed.count("uncertain"), 0)
+        t_c, t_r, _ = tc.reconcile_thresholds(0.4, 0.6, probs)
+        self.assertGreater(tc.decisions(probs, t_c, t_r).count("uncertain"), 0)

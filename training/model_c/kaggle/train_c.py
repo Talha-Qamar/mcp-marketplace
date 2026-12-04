@@ -412,6 +412,49 @@ def choose_t_r(labels, probs, target=TARGET_REJECT_NPV):
     return best
 
 
+def reconcile_thresholds(t_c, t_r, probs):
+    """Keep 0 <= t_r < t_c <= 1 when both criteria hold over the same stretch of scores.
+
+    choose_t_c pushes the confirm threshold as low as precision allows; choose_t_r pushes the
+    reject threshold as high as NPV allows. Nothing couples them, and on a weak model nothing has
+    to -- the 200-row smoke run returned t_c 0.6459 and t_r 0.1763, far apart, with a wide
+    uncertain band between them. On the full 8,069 out-of-fold scores they crossed: t_c 0.5255
+    came out BELOW t_r 0.6109. Not because either target was unreachable -- both were met -- but
+    because the model separates the classes well enough that confirm precision >= 0.90 and reject
+    NPV >= 0.90 both hold right through the middle of the range, so each threshold marched past
+    the other into its territory.
+
+    A crossed pair is worse than useless. decisions() tests confirm first, so the overlap is
+    silently resolved as confirm, "uncertain" is never returned at all, and 318 rows that are a
+    coin flip (53.8% positive) would have been reported as confirmed findings. The service's own
+    validator rejects the config outright, which is the only reason this surfaced.
+
+    The overlap is itself the answer. Every score inside it satisfies the confirm criterion and
+    the reject criterion simultaneously, which is the definition of uncertain, so the fix is to
+    make the overlap the uncertain band: the confirm threshold becomes its top and the reject
+    threshold its bottom. Both achieved metrics can only improve, because each decision set loses
+    exactly its most ambiguous edge -- here confirm precision rose 0.9004 -> 0.9308 and reject NPV
+    0.9352 -> 0.9352 over 3,799 and 3,952 rows. Nothing is refitted and no target is lowered; the
+    thresholds are post-hoc on the out-of-fold scores, so this costs no training."""
+    if t_r < t_c:
+        return t_c, t_r, None                      # disjoint already: the ordinary case
+    overlap = {"crossed": True, "fitted_t_c": t_c, "fitted_t_r": t_r,
+               "band": [t_c, t_r], "rule": "overlap becomes the uncertain band (t_c, t_r swapped)"}
+    new_c, new_r = t_r, t_c
+    if not new_r < new_c:
+        # Equal thresholds: a single point satisfies both and the band would have zero width, so
+        # step the reject threshold down to the next score below it. Refuse rather than guess if
+        # there is none, because a band that cannot exist is a result, not a rounding problem.
+        below = sorted({round(p, 4) for p in probs if round(p, 4) < new_c})
+        if not below:
+            sys.exit(f"thresholds coincide at {new_c} and no score falls below it, so no "
+                     "uncertain band exists. Report this rather than inventing one.")
+        new_r = below[-1]
+        overlap["rule"] += "; zero-width band widened to the next score below"
+    overlap["t_c"], overlap["t_r"] = new_c, new_r
+    return new_c, new_r, overlap
+
+
 def decisions(probs, t_c, t_r):
     return ["confirm" if p >= t_c else "reject" if p <= t_r else "uncertain" for p in probs]
 
@@ -697,6 +740,36 @@ def main():
         (out / "oof_scores.json").write_text(json.dumps(
             [{"id": r["id"], "label": r["label"], "logit": z}
              for r, z in zip(oof_rows, oof_logits)], indent=1), encoding="utf-8")
+    elif args.stage != "sweep":
+        # Resume. The calibration and both thresholds are pure post-processing on the out-of-fold
+        # logits, and a finished cv stage has already written them, so a run that died after the
+        # cv does not have to repeat it: 1h43m of this run was spent before the crash, and all of
+        # it is in this file. Without this branch --stage test and --stage final reach
+        # fit_temperature with an empty list.
+        saved = out / "oof_scores.json"
+        if not saved.is_file():
+            sys.exit(f"--stage {args.stage} needs out-of-fold scores and {saved} does not exist. "
+                     "Run --stage cv (or all) first.")
+        oof = json.loads(saved.read_text(encoding="utf-8"))
+        by_id = {r["id"]: r for f in folds for r in f}
+        # The file is matched back against the dataset by id, and the labels have to agree. out/
+        # is created with exist_ok and never cleared, so a stale oof_scores.json from another
+        # dataset would otherwise calibrate this model on someone else's scores.
+        unknown = [r["id"] for r in oof if r["id"] not in by_id]
+        if unknown:
+            sys.exit(f"{saved} holds {len(unknown)} ids that are not in {data} "
+                     f"(e.g. {unknown[:3]}): it belongs to a different dataset. Delete it and "
+                     "re-run the cv.")
+        oof_rows = [by_id[r["id"]] for r in oof]
+        oof_logits = [r["logit"] for r in oof]
+        disagree = [r["id"] for r, row in zip(oof, oof_rows) if r["label"] != row["label"]]
+        if disagree:
+            sys.exit(f"{saved} disagrees with {data} on the label of {len(disagree)} rows "
+                     f"(e.g. {disagree[:3]}). Delete it and re-run the cv.")
+        report["resumed"] = {"oof_scores_from": str(saved), "rows": len(oof_logits),
+                             "note": ("the sweep and the 3-fold cv were not re-run; their numbers "
+                                      "are in the train.log of the run that wrote oof_scores.json")}
+        log(f"resumed {len(oof_logits)} out-of-fold scores from {saved}")
 
     # ---- calibrate on the out-of-fold scores, never on the locked test
     y_oof = [r["label"] for r in oof_rows]
@@ -717,8 +790,14 @@ def main():
         log(f"WARNING: no threshold reaches reject NPV {TARGET_REJECT_NPV} out of fold.")
     t_c = got_c[0] if got_c else 0.99
     t_r = got_r[0] if got_r else 0.01
+    t_c, t_r, overlap = reconcile_thresholds(t_c, t_r, p_oof)
+    if overlap:
+        log(f"the fitted thresholds crossed (t_c {overlap['fitted_t_c']} < t_r "
+            f"{overlap['fitted_t_r']}); the overlap is now the uncertain band: t_c {t_c}, "
+            f"t_r {t_r}. See reconcile_thresholds -- this must be disclosed in the report.")
     report["thresholds"] = {
         "t_c": t_c, "t_r": t_r,
+        "overlap": overlap,
         "t_c_met_target": bool(got_c), "t_r_met_target": bool(got_r),
         "oof_confirm_precision_at_t_c": round(got_c[1], 4) if got_c else None,
         "oof_confirm_n": got_c[2] if got_c else 0,
@@ -731,6 +810,17 @@ def main():
 
     # ---- final model on all three folds
     cfg.update({"temperature": round(temperature, 6), "t_c": t_c, "t_r": t_r})
+
+    # Validated here, before the final fit rather than after it. This run wrote a config whose
+    # thresholds crossed, spent 19 minutes training the final model, and only then called the
+    # validator -- which raised, so the run ended with weights on disk and no locked test, no
+    # final_report.json and no run_env.json. The config is cheap to check and the fit is not.
+    problems = textprep.validate_config(cfg)
+    if problems:
+        sys.exit("the thresholds just fitted are invalid, so the final fit would be wasted: "
+                 + "; ".join(problems))
+
+    model = None
     if args.stage in ("all", "final"):
         log("final model on all three folds")
         everything = [r for f in folds for r in f]
@@ -738,50 +828,58 @@ def main():
                               textprep)
         model.save_pretrained(out)
         tok.save_pretrained(out)
-        (out / "model_c_config.json").write_text(json.dumps(cfg, indent=1) + "\n",
-                                                 encoding="utf-8")
-        problems = textprep.validate_config(textprep.load_config(out))
-        if problems:
-            sys.exit("the config just written is invalid: " + "; ".join(problems))
 
-        # ---- the locked test, scored once
-        if args.stage in ("all", "test"):
-            log("locked test: scoring once")
-            logits = predict(model, locked, cfg, tok, device, textprep)
-            probs = probs_from(logits, temperature)
-            y = [r["label"] for r in locked]
-            report["locked_test"] = report_block(locked, y, probs, t_c, t_r)
-            report["baselines_locked_test"] = baselines(locked, y, probs, t_c, t_r)
-            # Keyed by split name, because model_c_service/release.py iterates the splits and
-            # looks for a matching <split>.jsonl in the dataset to pull each id's text from. A
-            # flat list here makes release.py build an empty fixture and stop.
-            (out / "test_predictions.json").write_text(json.dumps({
-                "test_locked": [
-                    {"id": r["id"], "threat": r["threat"], "kind": r["kind"],
-                     "label": r["label"], "logit": z, "p": p, "decision": d}
-                    for r, z, p, d in zip(locked, logits, probs, decisions(probs, t_c, t_r))],
-            }, indent=1), encoding="utf-8")
+    # Written on every path that got this far, so a resumed run replaces a bad config with a good
+    # one. load_config raises on an invalid file, which is the round trip: it proves the service
+    # can read back what was just written.
+    (out / "model_c_config.json").write_text(json.dumps(cfg, indent=1) + "\n", encoding="utf-8")
+    textprep.load_config(out)
 
-            gate = report["locked_test"].get("confirm_precision")
-            report["gate_confirm_precision_0_85"] = (
-                "not evaluated" if gate is None else "PASS" if gate >= 0.85 else "FAIL")
-            log(f"gate (locked-test confirm precision >= 0.85): "
-                f"{report['gate_confirm_precision_0_85']} ({gate})")
+    # ---- the locked test, scored once, ever
+    if args.stage in ("all", "test"):
+        if model is None:
+            # Resume: score the saved weights rather than retrain them. num_labels=1
+            # to match fresh_model, so serving still reads logits[:, 0].
+            from transformers import AutoModelForSequenceClassification
+            log(f"resume: loading the final model from {out}")
+            model = AutoModelForSequenceClassification.from_pretrained(
+                str(out), num_labels=1).to(device)
+        log("locked test: scoring once")
+        logits = predict(model, locked, cfg, tok, device, textprep)
+        probs = probs_from(logits, temperature)
+        y = [r["label"] for r in locked]
+        report["locked_test"] = report_block(locked, y, probs, t_c, t_r)
+        report["baselines_locked_test"] = baselines(locked, y, probs, t_c, t_r)
+        # Keyed by split name, because model_c_service/release.py iterates the splits and
+        # looks for a matching <split>.jsonl in the dataset to pull each id's text from. A
+        # flat list here makes release.py build an empty fixture and stop.
+        (out / "test_predictions.json").write_text(json.dumps({
+            "test_locked": [
+                {"id": r["id"], "threat": r["threat"], "kind": r["kind"],
+                 "label": r["label"], "logit": z, "p": p, "decision": d}
+                for r, z, p, d in zip(locked, logits, probs, decisions(probs, t_c, t_r))],
+        }, indent=1), encoding="utf-8")
 
-            # The parity fixture itself is built on the laptop by model_c_service/release.py, which
-            # samples test_predictions.json by hash and pulls each id's text out of the dataset.
-            # Writing a second fixture here would be a second format to keep in step, so this only
-            # records what release.py needs to know about the run that produced the scores.
-            (out / "run_env.json").write_text(json.dumps({
-                "version": cfg["version"], "temperature": cfg["temperature"],
-                "t_c": t_c, "t_r": t_r,
-                "transformers": __import__("transformers").__version__,
-                "torch": torch.__version__, "device": device,
-                "note": ("model_c_service/release.py builds parity/<version>.jsonl from "
-                         "test_predictions.json and the dataset, then parity_check.py recomputes "
-                         "it on CPU: it fails above 1e-3, and also on a drift inside 1e-3 that "
-                         "moves a decision across t_c or t_r."),
-            }, indent=1), encoding="utf-8")
+        gate = report["locked_test"].get("confirm_precision")
+        report["gate_confirm_precision_0_85"] = (
+            "not evaluated" if gate is None else "PASS" if gate >= 0.85 else "FAIL")
+        log(f"gate (locked-test confirm precision >= 0.85): "
+            f"{report['gate_confirm_precision_0_85']} ({gate})")
+
+        # The parity fixture itself is built on the laptop by model_c_service/release.py, which
+        # samples test_predictions.json by hash and pulls each id's text out of the dataset.
+        # Writing a second fixture here would be a second format to keep in step, so this only
+        # records what release.py needs to know about the run that produced the scores.
+        (out / "run_env.json").write_text(json.dumps({
+            "version": cfg["version"], "temperature": cfg["temperature"],
+            "t_c": t_c, "t_r": t_r,
+            "transformers": __import__("transformers").__version__,
+            "torch": torch.__version__, "device": device,
+            "note": ("model_c_service/release.py builds parity/<version>.jsonl from "
+                     "test_predictions.json and the dataset, then parity_check.py recomputes "
+                     "it on CPU: it fails above 1e-3, and also on a drift inside 1e-3 that "
+                     "moves a decision across t_c or t_r."),
+        }, indent=1), encoding="utf-8")
 
     # ---- the ablation the plan asks for: the same thing, told the analyzer's score
     if args.stage in ("all", "ablation"):
