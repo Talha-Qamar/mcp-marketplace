@@ -66,14 +66,38 @@ SEED = 20261203
 # majors is far more than enough to break that. Move this and the service's pin together, never one
 # alone. Measured on the Kaggle T4 image by the model-c-env-check kernel, 2026-12-03.
 REQUIRED_TRANSFORMERS = "5.20.2"
+def _env_int(name, default):
+    """A batching constant, overridable from the environment.
+
+    These exist so a smaller card can be given less to hold without editing this file. Editing it
+    would mean the weights were produced by code that is not the code in the repository, and the
+    override is recorded in final_report.json so the run stays traceable to a file either way.
+
+    Only the two memory knobs are overridable. GRAD_ACCUM_EXAMPLES deliberately is not: it is the
+    effective batch size, so it sets the optimiser step and, through `per_epoch`, the OneCycleLR
+    schedule. Changing it changes the model. SUBGROUP_EXAMPLES changes only how much is held live
+    at once, because each sub-group's loss is scaled by len(sub)/len(chunk) before backward, so the
+    accumulated gradient is the same whatever the sub-group size."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        sys.exit(f"{name}={raw!r} is not an integer")
+    if value < 1:
+        sys.exit(f"{name} must be at least 1, got {value}")
+    return value
+
+
 BATCH_WINDOWS = 16          # windows per forward pass, not examples; a T4 holds this at 1024 tokens
-EVAL_BATCH_WINDOWS = 32
+EVAL_BATCH_WINDOWS = _env_int("MODEL_C_EVAL_BATCH_WINDOWS", 32)
 GRAD_ACCUM_EXAMPLES = 8
 # Examples whose graphs are live at once. An example can hold up to max_windows windows of max_len
 # tokens, so 8 at a time is up to 32 x 1,024 of ModernBERT activations retained until backward --
 # close to a 15.6 GB T4's limit. Two keeps it bounded, and the optimiser step is identical because
 # the sub-group losses are scaled to average over the whole chunk.
-SUBGROUP_EXAMPLES = 2
+SUBGROUP_EXAMPLES = _env_int("MODEL_C_SUBGROUP_EXAMPLES", 2)
 LR_GRID = (2e-5, 3e-5)
 EPOCH_GRID = (2, 3)
 TARGET_CONFIRM_PRECISION = 0.90
@@ -604,7 +628,15 @@ def main():
     report = {"seed": SEED, "backbone": cfg["backbone"], "device": device,
               "transformers": __import__("transformers").__version__,
               "fold_sizes": [len(f) for f in folds], "locked_test_size": len(locked),
-              "window": {k: cfg[k] for k in ("max_len", "stride", "max_windows")}}
+              "window": {k: cfg[k] for k in ("max_len", "stride", "max_windows")},
+              # Recorded because the two memory knobs are overridable per machine: a 10 GB card
+              # cannot hold what a 15.6 GB T4 holds. SUBGROUP_EXAMPLES does not change the
+              # gradient, but a report that cannot say what the run was given cannot explain a
+              # difference between two runs either.
+              "batching": {"grad_accum_examples": GRAD_ACCUM_EXAMPLES,
+                           "subgroup_examples": SUBGROUP_EXAMPLES,
+                           "batch_windows": BATCH_WINDOWS,
+                           "eval_batch_windows": EVAL_BATCH_WINDOWS}}
 
     # ---- preflight: the whole loop on a handful of rows, before anything expensive
     if args.preflight:
