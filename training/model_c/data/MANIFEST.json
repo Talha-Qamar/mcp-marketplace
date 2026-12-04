@@ -3,241 +3,252 @@
  "folds": 3,
  "files": {
   "fold0.jsonl": {
-   "rows": 1431,
-   "positives": 689,
+   "rows": 2742,
+   "positives": 1371,
    "by_kind": {
-    "code": 413,
-    "text": 1018
+    "code": 712,
+    "text": 2030
    },
    "by_threat": {
-    "code_injection": 106,
-    "command_injection": 52,
-    "path_traversal": 86,
-    "sql_injection": 53,
-    "ssrf": 92,
-    "tool_poisoning": 1018,
-    "unsafe_deserialization": 24
+    "code_injection": 246,
+    "command_injection": 218,
+    "path_traversal": 128,
+    "sql_injection": 6,
+    "ssrf": 70,
+    "tool_poisoning": 2030,
+    "unsafe_deserialization": 44
    },
    "by_source": {
-    "ghsa_post_fix": 94,
-    "ghsa_pre_fix": 180,
-    "mcp_benign": 139,
-    "mcp_description_clean": 509,
-    "mcp_description_poisoned": 509
+    "ghsa_post_fix": 192,
+    "ghsa_pre_fix": 356,
+    "mcp_benign": 164,
+    "mcp_description_clean": 1015,
+    "mcp_description_poisoned": 1015
    },
    "by_language": {
-    "javascript": 89,
-    "python": 277,
-    "typescript": 47
+    "javascript": 300,
+    "python": 331,
+    "typescript": 81
    },
-   "groups": 88,
-   "sha256": "dd82dbb7593383df7a75aafa5921f81c9daf2943b5ed550e09f0a5d89ce20f6e",
-   "bytes": 3588951
+   "groups": 162,
+   "sha256": "3d624ccdbef3ec3f8ef969a3836c890a6822170c4400db998a892441b0df6abc",
+   "bytes": 5504265
   },
   "fold1.jsonl": {
-   "rows": 1509,
-   "positives": 704,
+   "rows": 2769,
+   "positives": 1313,
    "by_kind": {
-    "code": 493,
-    "text": 1016
+    "code": 741,
+    "text": 2028
    },
    "by_threat": {
-    "code_injection": 128,
-    "command_injection": 60,
-    "path_traversal": 94,
-    "sql_injection": 101,
-    "ssrf": 100,
-    "tool_poisoning": 1016,
-    "unsafe_deserialization": 10
+    "code_injection": 208,
+    "command_injection": 152,
+    "path_traversal": 86,
+    "sql_injection": 30,
+    "ssrf": 122,
+    "tool_poisoning": 2028,
+    "unsafe_deserialization": 143
    },
    "by_source": {
-    "ghsa_post_fix": 117,
-    "ghsa_pre_fix": 196,
-    "mcp_benign": 180,
-    "mcp_description_clean": 508,
-    "mcp_description_poisoned": 508
+    "ghsa_post_fix": 158,
+    "ghsa_pre_fix": 299,
+    "mcp_benign": 284,
+    "mcp_description_clean": 1014,
+    "mcp_description_poisoned": 1014
    },
    "by_language": {
-    "javascript": 192,
-    "python": 257,
-    "typescript": 44
+    "javascript": 252,
+    "python": 458,
+    "typescript": 31
    },
-   "groups": 71,
-   "sha256": "416a6ed0665ebebac3e632f7f4612434d71cdd2ab22cd058af5e77911ac2188e",
-   "bytes": 3854944
+   "groups": 166,
+   "sha256": "60e9ac38ba1cd6091b7cf9e4130f5822f85cc790fc3f73eeef237ac8ebc7082e",
+   "bytes": 6671473
   },
   "fold2.jsonl": {
-   "rows": 1356,
-   "positives": 678,
+   "rows": 2558,
+   "positives": 1279,
    "by_kind": {
-    "code": 338,
-    "text": 1018
+    "code": 530,
+    "text": 2028
    },
    "by_threat": {
-    "code_injection": 92,
-    "command_injection": 16,
-    "path_traversal": 86,
-    "sql_injection": 8,
-    "ssrf": 118,
-    "tool_poisoning": 1018,
-    "unsafe_deserialization": 18
+    "code_injection": 170,
+    "command_injection": 102,
+    "path_traversal": 104,
+    "sql_injection": 14,
+    "ssrf": 128,
+    "tool_poisoning": 2028,
+    "unsafe_deserialization": 12
    },
    "by_source": {
-    "ghsa_post_fix": 87,
-    "ghsa_pre_fix": 169,
-    "mcp_benign": 82,
-    "mcp_description_clean": 509,
-    "mcp_description_poisoned": 509
+    "ghsa_post_fix": 140,
+    "ghsa_pre_fix": 265,
+    "mcp_benign": 125,
+    "mcp_description_clean": 1014,
+    "mcp_description_poisoned": 1014
    },
    "by_language": {
-    "javascript": 135,
-    "python": 186,
-    "typescript": 17
+    "javascript": 327,
+    "python": 191,
+    "typescript": 12
    },
-   "groups": 90,
-   "sha256": "e99ced0afd5bf6e3f833e7e268f876b914b83472ec25729859ddbb74017ef6c1",
-   "bytes": 3399795
+   "groups": 152,
+   "sha256": "0c8eeef5338bd79f3230d9a0ad8879d69de3a2df9c15ae65616d4d3c76684407",
+   "bytes": 5280398
   },
   "test_locked.jsonl": {
-   "rows": 1303,
-   "positives": 353,
+   "rows": 2315,
+   "positives": 781,
    "by_kind": {
-    "code": 763,
-    "text": 540
+    "code": 1065,
+    "text": 1250
    },
    "by_threat": {
-    "code_injection": 88,
-    "command_injection": 95,
-    "path_traversal": 73,
-    "sql_injection": 98,
-    "ssrf": 362,
-    "tool_poisoning": 540,
-    "unsafe_deserialization": 47
+    "code_injection": 91,
+    "command_injection": 167,
+    "path_traversal": 118,
+    "sql_injection": 85,
+    "ssrf": 547,
+    "tool_poisoning": 1250,
+    "unsafe_deserialization": 57
    },
    "by_source": {
-    "ghsa_post_fix": 52,
-    "ghsa_pre_fix": 83,
-    "mcp_benign": 628,
-    "mcp_description_clean": 270,
-    "mcp_description_poisoned": 270
+    "ghsa_post_fix": 105,
+    "ghsa_pre_fix": 156,
+    "mcp_benign": 804,
+    "mcp_description_clean": 625,
+    "mcp_description_poisoned": 625
    },
    "by_language": {
-    "javascript": 125,
-    "python": 629,
-    "typescript": 9
+    "javascript": 156,
+    "python": 881,
+    "typescript": 28
    },
-   "groups": 47,
-   "sha256": "d17f3af9fdcdd478d3cc6940fc5ee3282cf3c6095d4b5b0a0520b7b0589eb43f",
-   "bytes": 2905622
+   "groups": 91,
+   "sha256": "bd87ebe328edf66fe3b6988abd50ede2a7cf77f59514f1e8c1b9cb31cb5ebb1d",
+   "bytes": 5691279
   }
  },
  "totals": {
-  "rows": 5599,
-  "positives": 2424,
+  "rows": 10384,
+  "positives": 4744,
   "by_kind": {
-   "code": 2007,
-   "text": 3592
+   "code": 3048,
+   "text": 7336
   },
   "by_threat": {
-   "code_injection": 414,
-   "command_injection": 223,
-   "path_traversal": 339,
-   "sql_injection": 260,
-   "ssrf": 672,
-   "tool_poisoning": 3592,
-   "unsafe_deserialization": 99
+   "code_injection": 715,
+   "command_injection": 639,
+   "path_traversal": 436,
+   "sql_injection": 135,
+   "ssrf": 867,
+   "tool_poisoning": 7336,
+   "unsafe_deserialization": 256
   },
   "by_source": {
-   "ghsa_post_fix": 350,
-   "ghsa_pre_fix": 628,
-   "mcp_benign": 1029,
-   "mcp_description_clean": 1796,
-   "mcp_description_poisoned": 1796
+   "ghsa_post_fix": 595,
+   "ghsa_pre_fix": 1076,
+   "mcp_benign": 1377,
+   "mcp_description_clean": 3668,
+   "mcp_description_poisoned": 3668
   },
   "by_language": {
-   "javascript": 541,
-   "python": 1349,
-   "typescript": 117
+   "javascript": 1035,
+   "python": 1861,
+   "typescript": 152
   },
-  "groups": 296
+  "groups": 571
  },
  "before_balance": {
-  "rows": 7454,
-  "positives": 2424,
+  "rows": 14887,
+  "positives": 4744,
   "by_kind": {
-   "code": 3862,
-   "text": 3592
+   "code": 7551,
+   "text": 7336
   },
   "by_threat": {
-   "code_injection": 497,
-   "command_injection": 502,
-   "path_traversal": 496,
-   "sql_injection": 290,
-   "ssrf": 1815,
-   "tool_poisoning": 3592,
-   "unsafe_deserialization": 262
+   "code_injection": 827,
+   "command_injection": 1110,
+   "path_traversal": 768,
+   "sql_injection": 556,
+   "ssrf": 3808,
+   "tool_poisoning": 7336,
+   "unsafe_deserialization": 482
   },
   "by_source": {
-   "ghsa_post_fix": 588,
-   "ghsa_pre_fix": 628,
-   "mcp_benign": 2646,
-   "mcp_description_clean": 1796,
-   "mcp_description_poisoned": 1796
+   "ghsa_post_fix": 848,
+   "ghsa_pre_fix": 1076,
+   "mcp_benign": 5627,
+   "mcp_description_clean": 3668,
+   "mcp_description_poisoned": 3668
   },
   "by_language": {
-   "javascript": 790,
-   "python": 2885,
-   "typescript": 187
+   "javascript": 1493,
+   "python": 5772,
+   "typescript": 286
   },
-  "groups": 314
+  "groups": 611
  },
  "stats": {
-  "balance_drop": 1855,
-  "code_length_drop": 22,
-  "comments_kept": 738,
-  "dropped_by_key_list": 403,
-  "duplicate_carrier_description": 77,
-  "formatter_notes": 1122,
-  "half_pairs_demoted_to_singles": 113,
-  "hard_negatives_kept:fold0": 90,
-  "hard_negatives_kept:fold1": 97,
-  "hard_negatives_kept:fold2": 85,
-  "internal_duplicate": 1227,
-  "label_conflict": 105,
-  "leak_check_rows": 7857,
-  "one_sided:sql_injection:fold0": 53,
-  "one_sided:sql_injection:fold1": 101,
-  "pairs_kept:fold0": 599,
-  "pairs_kept:fold1": 607,
-  "pairs_kept:fold2": 593,
-  "text_length_drop": 36,
-  "unmeasured or exploitable: reachable_unsanitized": 480,
-  "unmeasured or exploitable: unknown": 36
+  "balance_drop": 4503,
+  "code_length_drop": 48,
+  "comments_kept": 872,
+  "dropped_by_key_list": 491,
+  "duplicate_carrier_description": 215,
+  "files_merged:mcp_benign_labelled*.jsonl": 2,
+  "files_merged:tool_descriptions*.jsonl": 2,
+  "formatter_notes": 1872,
+  "half_pairs_demoted_to_singles": 369,
+  "hard_negatives_kept:fold0": 181,
+  "hard_negatives_kept:fold1": 151,
+  "hard_negatives_kept:fold2": 133,
+  "internal_duplicate": 1886,
+  "label_conflict": 151,
+  "leak_check_rows": 15378,
+  "one_sided:unsafe_deserialization:fold1": 143,
+  "pairs_kept:fold0": 1190,
+  "pairs_kept:fold1": 1162,
+  "pairs_kept:fold2": 1146,
+  "text_length_drop": 82,
+  "unmeasured or exploitable: reachable_unsanitized": 932,
+  "unmeasured or exploitable: unknown": 107
  },
  "missing_sources": [],
  "declared_sources_verified": true,
  "hard_negatives_measured": true,
  "dropped_by_key_list": {
   "owner named in a key list: openclaw": 140,
-  "owner named in a key list: apache": 84,
+  "owner named in a key list: apache": 99,
   "owner named in a key list: pypa": 31,
+  "repo named in a key list: alexeyleshchenko/fast-mcp-telegram": 27,
   "owner named in a key list: huggingface": 21,
   "owner named in a key list: qwed-ai": 16,
   "owner named in a key list: ether": 14,
   "owner named in a key list: aws": 14,
+  "owner named in a key list: microsoft": 12,
+  "owner named in a key list: snowflakedb": 10,
   "owner named in a key list: hkuds": 10,
-  "owner named in a key list: microsoft": 8,
   "repo named in a key list: labs64/netlicensing-mcp": 8,
+  "owner named in a key list: google": 8,
   "owner named in a key list: sqlalchemy": 7,
   "owner named in a key list: vitejs": 7,
+  "owner named in a key list: encode": 6,
   "owner named in a key list: angular": 6,
   "owner named in a key list: koxudaxi": 6,
   "owner named in a key list: prefecthq": 6,
   "owner named in a key list: facebook": 5,
+  "owner named in a key list: ionicabizau": 4,
   "owner named in a key list: agentfront": 4,
   "owner named in a key list: modelscope": 4,
   "repo named in a key list: yuna0x0/hackmd-mcp": 4,
+  "owner named in a key list: commenthol": 4,
+  "owner named in a key list: openstack": 4,
   "repo named in a key list: zereight/gitlab-mcp": 2,
+  "owner named in a key list: moment": 2,
+  "owner named in a key list: iobroker": 2,
+  "owner named in a key list: nuxt": 2,
   "owner named in a key list: anthropics": 2,
   "owner named in a key list: humansignal": 2,
   "owner named in a key list: jupyter": 2
