@@ -11,14 +11,49 @@ produced each one is given beside it.
 | Part | State |
 |---|---|
 | Injection payloads | **done** — 509 distinct, `raw/injection_payloads.jsonl` |
-| Model A tool-catalog exclusion | **done** — 9,426 names, 17,202 domains, 926 packages, `raw/catalog_exclusions.json` |
-| MCP registry candidate pool | **done (truncated, see §4)** — 157,500 rows, 14,826 usable repositories |
+| Model A tool-catalog exclusion | **done** — 9,426 names, 17,202 domains, 926 packages |
+| MCP registry candidate pool | **done (truncated, see §4)** — 157,500 rows, ~16,000 usable repositories |
 | Exclusion index | **done** — all five A and B datasets, `declared_sources.verified: true` |
-| Advisory index | **done** — 1,915 advisories, `raw/ghsa_index.jsonl` (see §3.4) |
-| Advisory code pairs | **running** — resolving each advisory to its fix commit |
-| Hard-negative labelling | **done (pass 1)** — 2,790 usable of 3,306; 480 excluded as reachable && unsanitized |
-| Benign tool descriptions and sink functions | **pass 1 done** — 1,909 descriptions, 3,306 sink functions; hash-ordered pass 2 running |
-| Folds, balance, `data/` | **waiting on the two harvests only** |
+| Advisory index | **done** — 2,843 advisories (every reviewed one for the seven CWEs) |
+| Advisory code pairs | **done** — 3,814 rows, **1,907 pairs** |
+| Benign tool descriptions | **done** — 3,973 across two 400-repository samples |
+| Sink functions, labelled by measured reachability | **done** — 5,918 usable of 6,957; 932 excluded |
+| Folds, balance, `data/` | **done** — see §2a |
+
+### 2a. The dataset
+
+| | |
+|---|---|
+| **rows** | **10,384** |
+| positives | 4,744 (45.7%) |
+| code / text | 3,048 / 7,336 |
+| folds | 2,742 · 2,769 · 2,558 |
+| locked test | 2,315, left at its natural ratio |
+| repository-owner groups | 571 |
+| removed because a key list named them | 491 |
+| four-key overlap check | **clean on the survivors** |
+
+| threat | rows |
+|---|---|
+| tool_poisoning | 7,336 |
+| ssrf | 867 |
+| code_injection | 715 |
+| command_injection | 639 |
+| path_traversal | 436 |
+| unsafe_deserialization | 256 |
+| sql_injection | 135 |
+
+Phase 3a's targets: **3,048 code examples** against a target of 1,500, **7,336 text examples**
+against 1,500, **45.7% positives** against 35%, and every threat class present in every fold and in
+the locked test with no override used.
+
+Two numbers to read with care rather than past. `sql_injection` at 135 rows and
+`unsafe_deserialization` at 256 are thin, and `unsafe_deserialization` comes out one-sided in fold 1
+— present, so gate 3 passes, but unable to contribute to threshold fitting for that one class in
+that one fold. Their per-class figures in `RESULTS_model_c_v1.md` should be read against those
+counts. Widening the advisory window from 2024-01-01 to every reviewed advisory was what fixed
+`sql_injection`'s one-sidedness, and 2,843 is the ceiling: GitHub simply has few reviewed advisories
+for CWE-89 and CWE-502 in npm and PyPI.
 
 ### The blocker that is now closed, and what it turned out to be
 
