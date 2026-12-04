@@ -44,6 +44,22 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
+# Kaggle runs a script kernel with no arguments at all, so every path has to have a default that
+# is right there. Locally the flags still override. Getting this wrong costs a whole kernel run:
+# argparse exits before the first log line and the session is spent.
+KAGGLE_DATA = Path("/kaggle/input/model-c-data")
+KAGGLE_OUT = Path("/kaggle/working/model_c_v1")
+
+# Rows per split for a smoke run, 0 for the real thing.
+SMOKE_ROWS = 0
+
+# Before the real work, train on a handful of rows and score them. The training loop cannot be
+# exercised without a GPU, so on Kaggle this is the first time it ever executes -- and a GPU queue
+# wait means a separate smoke kernel costs two queue waits instead of one. Doing it inside the real
+# run costs about two minutes and turns "the session died after the sweep" into "the session told
+# me in minute two". Set to 0 to skip.
+PREFLIGHT_ROWS = 12
+
 SEED = 20261203
 # The same pin as model_c_service/requirements.txt, and for the same reason: parity_check.py
 # compares local CPU scores to this run's at 1e-3, and a tokenizer or modelling change across
@@ -500,17 +516,26 @@ def predict(model, rows, cfg, tok, device, textprep, include_score=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--data", required=True, help="directory holding fold0..2 and test_locked")
-    ap.add_argument("--code", required=True,
+    ap.add_argument("--data", default=str(KAGGLE_DATA),
+                    help="directory holding fold0..2 and test_locked")
+    ap.add_argument("--code", default=str(KAGGLE_DATA),
                     help="directory holding textprep.py, so the input format is the service's")
-    ap.add_argument("--out", default="/kaggle/working/model_c_v1")
+    ap.add_argument("--out", default=str(KAGGLE_OUT))
     ap.add_argument("--stage", default="all",
                     choices=["all", "sweep", "cv", "final", "test", "ablation"])
     ap.add_argument("--lr", type=float, default=None, help="skip the sweep and use this")
     ap.add_argument("--epochs", type=int, default=None)
-    ap.add_argument("--max-rows", type=int, default=0, help="smoke test on a slice")
+    ap.add_argument("--preflight", type=int, default=PREFLIGHT_ROWS,
+                    help="train on this many rows first to prove the loop runs; 0 to skip")
+    ap.add_argument("--max-rows", type=int, default=SMOKE_ROWS,
+                    help="smoke test on a slice of each split")
     args = ap.parse_args()
 
+    for name, where in (("--data", args.data), ("--code", args.code)):
+        if not Path(where).is_dir():
+            sys.exit(f"{name} is not a directory: {where}\n"
+                     "  On Kaggle this should be /kaggle/input/model-c-data; attach the dataset to "
+                     "the kernel.\n  Locally, pass --data and --code explicitly.")
     ensure_transformers()
     sys.path.insert(0, str(Path(args.code).resolve()))
     import textprep
@@ -541,6 +566,30 @@ def main():
               "transformers": __import__("transformers").__version__,
               "fold_sizes": [len(f) for f in folds], "locked_test_size": len(locked),
               "window": {k: cfg[k] for k in ("max_len", "stride", "max_windows")}}
+
+    # ---- preflight: the whole loop on a handful of rows, before anything expensive
+    if args.preflight:
+        n = args.preflight
+        log(f"preflight: training on {n} rows to prove the loop runs")
+        try:
+            tiny_train = (folds[1] + folds[2])[:n]
+            tiny_val = folds[0][:n]
+            model, logits = train_once(tiny_train, tiny_val, cfg, tok, LR_GRID[0], 1, device,
+                                       textprep)
+            probs = probs_from(logits, 1.0)
+            y = [r["label"] for r in tiny_val]
+            block = report_block(tiny_val, y, probs, 0.9, 0.1)
+            t, _, _ = fit_temperature(y, logits)
+            log(f"preflight ok: {len(logits)} scores, pr_auc {block['pr_auc']}, temperature "
+                f"{t:.3f}")
+            del model
+            if device == "cuda":
+                torch.cuda.empty_cache()
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            sys.exit(f"preflight failed, so the real run would have failed the same way: {e}")
+        report["preflight"] = {"rows": n, "ok": True}
 
     # ---- sweep on fold 0
     best = (args.lr, args.epochs)
