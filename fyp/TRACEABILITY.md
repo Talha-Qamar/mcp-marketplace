@@ -2,7 +2,7 @@
 
 Requirements are the FR/NFR tables of the FYP-1 report (`F26_053`, §4.4–4.6). For each one, this file lists the
 code that implements it, the tests that check it, its status on `final1/integration`, and the acceptance check
-from the report. Last updated 2026-12-03 (policy-v8, Model A v1.3, Model B v8.2, Model C stub).
+from the report. Last updated 2026-12-06 (policy-v8, Model A v1.3, Model B v8.2, Model C v1 trained, confirm-only).
 
 **Test ids.** `T:` is a Node test (`test/<file>`, run by `npm test`), `P:` is the AST analyzer's pytest suite,
 `E:` is a browser test (`tests/e2e/<spec>`, run by `npm run test:e2e`), `ADV:` is an adversarial case
@@ -52,7 +52,7 @@ is pending. *Partial*, *Simulated*, *Pending*: as written, with the reason.
 | FR-5.5 | taint flows to sinks (Python, TS/JS) | `ast_taint_analyzer/`, `src/mcpsecure/analyzers/builtin/ts_taint.js` | P:341 tests (`ast_taint_analyzer/tests/`); T:ts_taint.test.js (7 cases); ADV:p01–p14, t01–t04 | Done | 20/20 must-flag, 0/10 must-not-flag |
 | FR-5.6 | Model B scores tool functions (6 CWE classes) | `model_b_service/` (:8765) | B- rows in `eval/TEST_CASES.md` §3; T:pipeline.test.js "demo verdicts" (needs the Model B venv) | Done | F1 above the rule-only baseline on the held-out set |
 | FR-5.7 | Model A classifies tool descriptions (benign / poisoning / PMA) | `model_a_service/` (:8703), `config/analyzers.json` (`model_a`) | A-01…A-16, A-R1, A-R2, A-E1… in `eval/TEST_CASES.md` §2; ADV:x01–x08; `npm run conformance -- --url http://127.0.0.1:8703` | Done (Final-1) | per-class results on the held-out MCPTox/MPMA split (`eval/TEST_CASES.md` §2.3) |
-| FR-5.8 | Model C triages REVIEW; advisory only | slot `model_c` in `config/analyzers.json` (:8704), `src/mcpsecure/orchestrator/pipeline.js` (triage stage), `scripts/model_c_stub.py`, `public/js/mcpsecure.js` (`renderModelC`) | T:model_c.test.js "Model C on and off: identical verdict and policy on every demo and adversarial case"; "Model C down: the scan completes, triage is \"unavailable\", the verdict is unchanged" | Done (stub). The trained model is pending (Mustafa, `final1/model-c`) | agent output never changes PASS/FAIL (checked over every demo and adversarial case, with the stub recommending reject and approve) |
+| FR-5.8 | Model C triages REVIEW; advisory only | slot `model_c` in `config/analyzers.json` (:8704), `src/mcpsecure/orchestrator/pipeline.js` (triage stage), `model_c_service/` (trained v1), `scripts/model_c_stub.py` (test double), `public/js/mcpsecure.js` (`renderModelC`) | T:model_c.test.js "Model C on and off: identical verdict and policy on every demo and adversarial case"; "Model C down: the scan completes, triage is \"unavailable\", the verdict is unchanged" | Done. The trained Model C v1 (`sha256:1a5297a9…`, confirm-only, PR #12) serves on :8704; conformance passes against it, and the live REVIEW scans of 6 Dec 2026 ran with it (report §7.6). The invariance test keeps the stub on purpose, because only a stub can be forced to recommend reject and approve | agent output never changes PASS/FAIL (checked over every demo and adversarial case, with the stub recommending reject and approve) |
 | FR-6.1 | exactly one verdict per scan | `src/mcpsecure/policy/engine.js` | T:policy.test.js (all 28); T:pipeline.test.js | Done | every recorded scan has one verdict |
 | FR-6.2 | versioned ruleset; ruleset and model hashes recorded | `src/mcpsecure/ruleset.json` (`policyVersion`, `analyzerPins`), `src/mcpsecure/engine.js` | T:policy.test.js "a Model B whose artifact hash is not pinned … cannot PASS"; "v8: the policy version is policy-v8"; E:scan.spec.js (policy version shown) | Done | hashes present in each record |
 | FR-6.3 | REVIEW, never PASS, when an analyzer is down, coverage is short or no tools | `src/mcpsecure/policy/engine.js` (`require_*` rules), `src/mcpsecure/orchestrator/client.js` | T:orchestrator_failures.test.js (8 cases); T:policy.test.js "a required analyzer that did not run blocks PASS", "no code coverage …", "no MCP tools discovered is REVIEW", "skipped code files and runtime-built descriptions block PASS" | Done | analyzer stopped → REVIEW |
@@ -109,5 +109,6 @@ is pending. *Partial*, *Simulated*, *Pending*: as written, with the reason.
 - **Manual only.** FR-2.2–2.6, FR-4.5, FR-7.4, FR-8.1–8.4, FR-10.3–10.5, NFR-U2, NFR-S5 have no automated test.
   Each is a candidate for a small Node or browser test.
 - **Pending by plan.** FR-8.5 (real testnet), FR-8.6, FR-9.6, FR-10.6 (Final-2).
-- **Waiting on Model C.** FR-5.8 is tested against the stub only. When `model_c_service/` lands, re-run
-  T:model_c.test.js and conformance on :8704 against the real service.
+- **Model C.** The trained service has landed. Conformance on :8704 passes against it. T:model_c.test.js still uses
+  the stub by design (see FR-5.8), so the trained model's own advice has no automated end-to-end test yet; a
+  candidate is one REVIEW fixture asserting `engine: model` and an `uncertain` per out-of-scope finding.
