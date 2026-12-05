@@ -17,8 +17,11 @@
 # renormalising the whole repository would produce a diff across every file and conflict with every
 # open branch.
 #
-# NB model_a_service/model_a.py uses the same file_hash pattern and therefore has the same latent
-# bug. Fixing it changes Model A's published hash, so it is Talha's call, not something this branch
-# should do quietly.
+# model_a_service/model_a.py and textunit.py use the same file_hash pattern, so they had the same
+# latent bug. They are pinned to LF below. This does not change Model A's published hash: the pin
+# sha256:7954c15e...df89 in src/mcpsecure/ruleset.json was computed from LF checkouts (re-verified on
+# macOS, 2026-12-06); it only stops a Windows checkout from computing a different one.
 model_c_service/model_c.py   text eol=lf
 model_c_service/textprep.py  text eol=lf
+model_a_service/model_a.py   text eol=lf
+model_a_service/textunit.py  text eol=lf
