@@ -237,12 +237,14 @@ crossing is recorded in `final_report.json` under `thresholds.overlap` with the 
   explains, so the guard was reporting something true and was not edited to pass.
 
   It was resolved by narrowing what v1 claims rather than by lowering the bar. The check now
-  makes four assertions: a poisoned description confirms (0.9987), the same description clean
-  rejects (0.1132), the margin clears 0.5, and a code finding comes back `uncertain` whatever it
-  scores. The old code probe is kept inside it as the fourth assertion, because what it
-  demonstrates is the reason the scope exists. Released 2026-12-05: 4 of 4, parity PASS,
-  `artifact_hash sha256:1a5297a9…205da00e`. If `SUPPORTED_THREATS` ever grows to include code,
-  that fourth assertion inverts and the pairwise numbers in section 4.1 have to be earned first.
+  makes **five** assertions: a poisoned description confirms (0.9987), the same description clean
+  rejects under the calibration rule (0.1132), the margin clears 0.5, a code finding comes back
+  `uncertain` whatever it scores, and — since section 9.1 — that same clean description *served*
+  comes back `uncertain` rather than `reject`. The old code probe is kept inside it as the fourth
+  assertion, because what it demonstrates is the reason the scope exists. Released 2026-12-05:
+  5 of 5, parity PASS, `artifact_hash sha256:1a5297a9…205da00e`. If `SUPPORTED_THREATS` ever grows
+  to include code, that fourth assertion inverts and the pairwise numbers in section 4.1 have to
+  be earned first.
 
 ## 8. What may and may not be concluded
 

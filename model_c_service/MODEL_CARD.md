@@ -302,22 +302,55 @@ any local score that crosses one of them, even inside the 1e-3 tolerance.
 
 ## Reproduce
 
+Three tiers, because not everything is in git and a reader should know exactly what blocks what
+rather than discovering it one error at a time.
+
+**Tier 1 — a clean clone, nothing else.** No weights, no dataset, no GPU.
+
 ```bash
-# install the weights, build the parity fixture, check parity, run the self-test, print hashes
-python release.py <run-dir> ../training/model_c/data --name model_c_v1
+cd model_c_service
+python -m venv .venv && . .venv/Scripts/activate      # .venv/bin/activate elsewhere
+pip install -r requirements.txt
+python -m unittest discover -s tests                  # 152 tests, the service
 
-python parity_check.py            # max |CPU - training run| 5.56e-07 over 60 texts, tolerance 1e-3
-python model_c.py hash            # sha256:1a5297a9...
-python model_c.py selftest        # 4 checks: poisoned confirms, clean rejects, margin, scope guard
+cd ../training/model_c
+pip install -r requirements.txt
+python -m unittest discover -s tests                  # 357 tests, data + training
+```
 
-python -m unittest discover -s tests                     # 141 tests, the service
-cd ../training/model_c && python -m unittest discover -s tests   # 348 tests, data + training
+All 509 pass from a bare clone. Exactly one skips —
+`TestProvenanceLeak.test_the_v1_scope_is_exactly_what_this_gate_would_have_allowed`, which needs
+`data/` — and it says so when it skips. The decision rule, the thresholds, the scope guard,
+confirm-only and both gates are all covered here, because `recommend()` and `decide_scoped` are
+pure functions and `pairwise_report.json` is committed.
+
+**Tier 2 — add the weights** (`model_c_v1/`, 598 MB, from the release named in `README.md`).
+
+```bash
+cd model_c_service
+python model_c.py hash         # sha256:1a5297a9…205da00e
+python model_c.py selftest     # 5 checks: weights (confirm/reject/margin), scope, confirm-only
+python parity_check.py         # max |CPU - training run| 5.56e-07 over 60 texts, tolerance 1e-3
+python serve.py --port 8704    # then: node ../scripts/conformance.js --url http://127.0.0.1:8704
+```
+
+**Tier 3 — add the dataset.** `data/` is **not in git** (`DATASET_REPORT.md` §5), so these need a
+rebuild first, which needs the raw harvest and Model A's and B's dataset directories for the
+overlap check. This tier is not reproducible from the repository alone, and that is a stated
+limitation rather than an oversight.
+
+```bash
+python ../training/model_c/build_c_dataset.py --reference <model-a-data> <model-b-data>
+python release.py <run-dir> ../training/model_c/data --name model_c_v1   # rebuilds the fixture
 
 # regenerate every evaluation number in this card
-python ../training/model_c/pairwise_check.py --run <run-dir>
+python ../training/model_c/pairwise_check.py --run <run-dir>   # needs oof_scores + test_predictions
 python ../training/model_c/metrics_table.py  --run <run-dir>
-python ../training/model_c/bias_checks.py
+python ../training/model_c/bias_checks.py                      # needs the weights and data/
 ```
+
+`pairwise_check.py` and `metrics_table.py` read recorded scores, so they need no model and no GPU —
+only the run directory. `bias_checks.py` scores ~230 texts and takes a few minutes on CPU.
 
 On Windows, `test/model_c.test.js` needs `MCS_PYTHON=python`: it starts the stub with `python3`,
 which resolves to the Microsoft Store alias and exits. See `eval/TEST_CASES.md` section 4.
