@@ -217,14 +217,25 @@ crossing is recorded in `final_report.json` under `thresholds.overlap` with the 
   out-of-fold logits from `oof_scores.json`, which refits the temperature to 2.366153 bit for bit.
   `final_report.json` records this under `resumed`.
 - **Attention ran a non-deterministic kernel** (`train.log:16`), so retraining will not reproduce
-  these weights byte for byte. CPU-versus-GPU parity for *this* artifact is exact to 8.80e-07
-  against a 1e-3 tolerance, with no decision flips.
-- **`model_c.self_test()` currently fails and release is therefore blocked.** It probes
-  `command_injection` code — now out of scope — with a two-line snippet, and the model scores the
-  trivially safe function higher (0.6108) than the blatantly vulnerable one (0.2004); a correctly
-  sanitised variant scores 0.2178, above the vulnerable original. This is the same
-  out-of-distribution behaviour section 4.1 explains, and the guard is right to fail on it. It has
-  deliberately **not** been edited to pass.
+  these weights byte for byte. CPU-versus-GPU parity for *this* artifact is exact to 5.56e-07
+  against a 1e-3 tolerance, with no decision flips, over the committed 60-row fixture. That
+  fixture samples only `tool_poisoning`, so code scoring is no longer covered by it; an earlier
+  mixed fixture that did include code gave 8.80e-07, so the code path agreed too at the time it
+  was measured.
+- **`model_c.self_test()` failed for as long as v1 claimed to judge code, and that was correct.**
+  It probed `command_injection` code with a two-line snippet and asserted the model ranks the
+  vulnerable handler above the safe one. It does not: the trivially safe function scores 0.6108
+  against the blatantly vulnerable 0.2004, and a correctly sanitised variant scores 0.2178 —
+  above the vulnerable original. That is the same out-of-distribution behaviour section 4.1
+  explains, so the guard was reporting something true and was not edited to pass.
+
+  It was resolved by narrowing what v1 claims rather than by lowering the bar. The check now
+  makes four assertions: a poisoned description confirms (0.9987), the same description clean
+  rejects (0.1132), the margin clears 0.5, and a code finding comes back `uncertain` whatever it
+  scores. The old code probe is kept inside it as the fourth assertion, because what it
+  demonstrates is the reason the scope exists. Released 2026-12-05: 4 of 4, parity PASS,
+  `artifact_hash sha256:01023f6c…e9ef2c6c`. If `SUPPORTED_THREATS` ever grows to include code,
+  that fourth assertion inverts and the pairwise numbers in section 4.1 have to be earned first.
 
 ## 8. What may and may not be concluded
 

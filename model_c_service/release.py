@@ -7,9 +7,13 @@ Install a trained Model C into the service.
   1. copies the model folder (<kaggle-output-dir>/<name>/) into model_c_service/<name>/
      (files already there with identical bytes are skipped, so re-running is cheap);
   2. writes parity/<version>.jsonl: a fixed sample of PER_SET examples per locked test set with
-     the prepared text and the calibrated probability Kaggle recorded (test_predictions.json),
-     and runs parity_check.py on it -- local CPU scores must match Kaggle within 1e-3 and no
-     decision may flip, otherwise nothing is released;
+     the prepared text and the calibrated probability the training run recorded
+     (test_predictions.json), and runs parity_check.py on it -- local CPU scores must match the
+     training run within 1e-3 and no decision may flip, otherwise nothing is released. Only
+     threats in model_c.SUPPORTED_THREATS are sampled; see the comment at the sampling step for
+     why. **Code scoring therefore has no parity fixture.** A CPU/GPU drift there could not change
+     a decision, because an out-of-scope decision is forced to `uncertain` whatever it scores, but
+     it would not be caught either, and MODEL_CARD.md says so rather than leaving it implied;
   3. prints the model hash, and with --pin writes it to analyzerPins.model_c in the ruleset.
 
 **--pin is off by default and that is deliberate.** Model C is advisory: it never gates a verdict,
@@ -56,6 +60,7 @@ def main():
 
     # Parity fixture: a deterministic sample per locked test set, chosen by hash so the same rows
     # are picked on every machine and every re-release.
+    import model_c
     preds = json.loads((src / "test_predictions.json").read_text(encoding="utf-8"))
     fixture = []
     for split, items in sorted(preds.items()):
@@ -68,15 +73,34 @@ def main():
             if line.strip():
                 row = json.loads(line)
                 texts[row["id"]] = row["text"]
-        pick = sorted(items, key=lambda x: hashlib.sha256(("parity:" + x["id"]).encode()).hexdigest())[:PER_SET]
+        # Only threats the model actually answers on. Two reasons, and the second is the one that
+        # would otherwise be discovered by a reviewer rather than decided here.
+        #
+        # The fixture should cover what is served. An out-of-scope row's decision is forced to
+        # `uncertain` whatever it scores, so the half of parity_check that watches for a decision
+        # crossing t_c or t_r is vacuous for it -- only the raw tolerance still applies.
+        #
+        # And this file is committed, unlike `data/`. A hash-sampled 60 drew 28 code rows last
+        # time: 45 KB of third-party source from advisory repositories, redistributed in git. The
+        # licences are permissive by construction (83 repositories were dropped on licence alone),
+        # so it would not be a violation, but DATASET_REPORT.md section 5 keeps `data/` out of git
+        # for exactly this reason and a fixture is a poor place to make an exception. Filtering
+        # first rather than after also means a full PER_SET of in-scope rows instead of whatever
+        # fraction of 60 survives.
+        eligible = [x for x in items if model_c.in_scope(x.get("threat"))]
+        if not eligible:
+            print(f"  skipping {split}: no rows in scope ({', '.join(sorted(model_c.SUPPORTED_THREATS))})")
+            continue
+        pick = sorted(eligible, key=lambda x: hashlib.sha256(("parity:" + x["id"]).encode()).hexdigest())[:PER_SET]
         missing = [x["id"] for x in pick if x["id"] not in texts]
         if missing:
             sys.exit(f"{split}: {len(missing)} predicted id(s) are not in {path.name}, e.g. {missing[0]}")
+        print(f"  {split}: {len(pick)} of {len(eligible)} in-scope rows "
+              f"({len(items) - len(eligible)} out-of-scope rows not sampled)")
         fixture += [dict(id=x["id"], set=split, text=texts[x["id"]], p=float(x["p"])) for x in pick]
     if not fixture:
         sys.exit("no parity rows built: check that test_predictions.json and the dataset line up")
 
-    import model_c
     m = model_c.ModelC(dst)
     (HERE / "parity").mkdir(exist_ok=True)
     fx = HERE / "parity" / f"{m.version}.jsonl"

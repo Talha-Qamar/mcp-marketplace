@@ -79,7 +79,7 @@ sha256sum model_c_service/model_c_v1/model.safetensors
 
 `release.py` is the supported path rather than copying by hand: it validates the config, rebuilds
 `parity/model-c-v1.jsonl`, runs the parity check and the self-test, and refuses to install anything
-that fails either. Released 2026-12-05: parity max |CPU - training run| 8.80e-07 against a 1e-3
+that fails either. Released 2026-12-05: parity max |CPU - training run| 5.56e-07 against a 1e-3
 tolerance, self-test 4 of 4, `artifact_hash sha256:01023f6c9e686556...`.
 
 `model_c_config.json` must carry exactly these keys (validated on load, and by `release.py` before

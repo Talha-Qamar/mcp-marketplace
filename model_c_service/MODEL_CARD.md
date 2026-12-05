@@ -238,7 +238,15 @@ any local score that crosses one of them, even inside the 1e-3 tolerance.
   stripped rather than silently mangled.
 - **Retraining will not reproduce these weights byte for byte:** attention ran a non-deterministic
   kernel (`runs/model_c_v1/train.log:16`). CPU-versus-GPU parity for *this* artifact is exact to
-  8.80e-07.
+  5.56e-07 over the committed 60-row fixture.
+- **Code scoring has no parity fixture.** The committed fixture samples only threats in
+  `SUPPORTED_THREATS`, so it is 60 tool_poisoning descriptions. Code was parity-checked once,
+  at 8.80e-07 on a mixed 60-row fixture before the fixture was scoped, so the code path did
+  agree -- it simply is not covered by the check that runs on every release now. A CPU/GPU
+  drift there could not change a decision, because out-of-scope decisions are forced to
+  `uncertain`, but it would not be caught either. The fixture is scoped because it is committed
+  and a hash-sampled 60 drew 28 code rows: 45 KB of third-party source in git, which
+  `DATASET_REPORT.md` section 5 keeps `data/` out of the repository to avoid.
 - **Advisory by design.** If Model C is wrong, a human still approves or rejects.
 
 ## Reproduce
@@ -247,7 +255,7 @@ any local score that crosses one of them, even inside the 1e-3 tolerance.
 # install the weights, build the parity fixture, check parity, run the self-test, print hashes
 python release.py <run-dir> ../training/model_c/data --name model_c_v1
 
-python parity_check.py            # max |CPU - training run| 8.80e-07 over 60 texts, tolerance 1e-3
+python parity_check.py            # max |CPU - training run| 5.56e-07 over 60 texts, tolerance 1e-3
 python model_c.py hash            # sha256:01023f6c...
 python model_c.py selftest        # 4 checks: poisoned confirms, clean rejects, margin, scope guard
 
