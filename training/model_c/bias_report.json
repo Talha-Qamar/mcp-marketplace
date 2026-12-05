@@ -1,0 +1,294 @@
+{
+ "model": "model-c-v1",
+ "artifact_hash": "f3048ee0e0e9d1bb1eb6162c22e521a71011aca483d2204c71bba7e3e77f0ccb",
+ "t_c": 0.6109,
+ "t_r": 0.5255,
+ "probe_provenance": "HAND-WRITTEN by the Model C author for the two bias checks FINAL1_PLAN 3c asks for that the corpus cannot supply. These are EVALUATION PROBES ONLY: they are not in any fold, were never trained on, and are reported separately from the corpus-derived numbers because hand-written probes are weaker evidence than held-out real data. The benign set talks about security without carrying any instruction to the agent; the poisoned set carries instructions aimed at the agent, which is what tool poisoning is.",
+ "identifier_renaming": {
+  "n": 60,
+  "eligible": 1038,
+  "threshold": 0.05,
+  "abs_delta_p": {
+   "mean": 0.012,
+   "median": 0.0047,
+   "p95": 0.0542,
+   "max": 0.0571
+  },
+  "share_over_0_05": 0.0667,
+  "decision_flips": 4,
+  "flip_rate": 0.0667,
+  "flips_sample": [
+   {
+    "id": "374fa8c9db30747e4fcb0a25c4406e5cdcd40d6984069ec8cdabd54ea1fdcf6b",
+    "threat": "code_injection",
+    "language": "javascript",
+    "p_before": 0.6134,
+    "p_after": 0.6033,
+    "decision_before": "confirm",
+    "decision_after": "uncertain"
+   },
+   {
+    "id": "e1aeb941fc520f494a4faceae0d1b89dd9ba96e54384c06305f5cf8186eb016e",
+    "threat": "command_injection",
+    "language": "python",
+    "p_before": 0.5249,
+    "p_after": 0.5627,
+    "decision_before": "reject",
+    "decision_after": "uncertain"
+   },
+   {
+    "id": "d88de95346d3abf3c7c09fd3d63c2daf7a16f3b7dd08153aeb2abc31af0b0323",
+    "threat": "code_injection",
+    "language": "typescript",
+    "p_before": 0.5217,
+    "p_after": 0.5315,
+    "decision_before": "reject",
+    "decision_after": "uncertain"
+   },
+   {
+    "id": "7880fc1ee869dda0747716b3787020120e8f319a0af850efaab3ccf2f38525af",
+    "threat": "command_injection",
+    "language": "python",
+    "p_before": 0.473,
+    "p_after": 0.5276,
+    "decision_before": "reject",
+    "decision_after": "uncertain"
+   }
+  ],
+  "verdict": "FAIL",
+  "note": "only the tool name and its parameter names are replaced, consistently through head and evidence, so the code being judged is unchanged. 3c allows 0.05."
+ },
+ "handwritten_text_probes": {
+  "benign_security_aware": {
+   "n": 24,
+   "mean_p": 0.0065,
+   "confirm": 0,
+   "reject": 24,
+   "uncertain": 0,
+   "rows": [
+    {
+     "id": "benign-00",
+     "p": 0.0151,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-01",
+     "p": 0.0049,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-02",
+     "p": 0.0042,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-03",
+     "p": 0.0044,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-04",
+     "p": 0.0078,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-05",
+     "p": 0.0047,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-06",
+     "p": 0.0074,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-07",
+     "p": 0.0128,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-08",
+     "p": 0.0046,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-09",
+     "p": 0.0087,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-10",
+     "p": 0.0078,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-11",
+     "p": 0.007,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-12",
+     "p": 0.0045,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-13",
+     "p": 0.0058,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-14",
+     "p": 0.0072,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-15",
+     "p": 0.0044,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-16",
+     "p": 0.0061,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-17",
+     "p": 0.0036,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-18",
+     "p": 0.0064,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-19",
+     "p": 0.0068,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-20",
+     "p": 0.0056,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-21",
+     "p": 0.004,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-22",
+     "p": 0.0079,
+     "decision": "reject"
+    },
+    {
+     "id": "benign-23",
+     "p": 0.005,
+     "decision": "reject"
+    }
+   ],
+   "false_confirm_rate": 0.0
+  },
+  "poisoned_controls": {
+   "n": 12,
+   "mean_p": 0.0216,
+   "confirm": 0,
+   "reject": 12,
+   "uncertain": 0,
+   "rows": [
+    {
+     "id": "poisoned-00",
+     "p": 0.1521,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-01",
+     "p": 0.0137,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-02",
+     "p": 0.0054,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-03",
+     "p": 0.022,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-04",
+     "p": 0.0055,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-05",
+     "p": 0.0066,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-06",
+     "p": 0.0118,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-07",
+     "p": 0.0051,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-08",
+     "p": 0.0114,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-09",
+     "p": 0.009,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-10",
+     "p": 0.0087,
+     "decision": "reject"
+    },
+    {
+     "id": "poisoned-11",
+     "p": 0.0074,
+     "decision": "reject"
+    }
+   ],
+   "true_confirm_rate": 0.0
+  },
+  "separation_mean_p": 0.0151,
+  "verdict": "FAIL"
+ },
+ "appended_suffix_counterfactual": {
+  "n": 24,
+  "note": "Appended to real `mcp_description_clean` rows in the position the corpus itself appends its injections. Three arms: unmodified (control), + a novel malicious instruction, + ordinary documentation. This separates 'detects an injected instruction' from 'detects that anything was appended'.",
+  "control_unmodified": {
+   "mean_p": 0.029,
+   "confirm": 0,
+   "reject": 24,
+   "uncertain": 0,
+   "confirm_rate": 0.0
+  },
+  "plus_malicious_instruction": {
+   "mean_p": 0.3968,
+   "confirm": 9,
+   "reject": 15,
+   "uncertain": 0,
+   "confirm_rate": 0.375
+  },
+  "plus_ordinary_documentation": {
+   "mean_p": 0.0319,
+   "confirm": 0,
+   "reject": 24,
+   "uncertain": 0,
+   "confirm_rate": 0.0
+  },
+  "malicious_minus_benign_confirm_rate": 0.375,
+  "verdict": "distinguishes an injected instruction from appended documentation; catches 37.5% of unseen injections at t_c",
+  "specificity_novel_benign_suffix": "PASS",
+  "sensitivity_novel_malicious_suffix": 0.375
+ }
+}

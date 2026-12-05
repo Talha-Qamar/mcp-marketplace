@@ -1,0 +1,252 @@
+{
+ "model": "model-c-v1",
+ "temperature": 2.366153,
+ "t_c": 0.6109,
+ "t_r": 0.5255,
+ "locked_test_locked": {
+  "all": {
+   "pairs": 713,
+   "ranks_vuln_above_fix": 0.9411,
+   "ci95": 0.0173,
+   "mean_p_vulnerable": 0.9333,
+   "mean_p_fix": 0.0844,
+   "share_within_0_05": 0.0813
+  },
+  "by_kind": {
+   "code": {
+    "pairs": 88,
+    "ranks_vuln_above_fix": 0.5227,
+    "ci95": 0.1044,
+    "mean_p_vulnerable": 0.5204,
+    "mean_p_fix": 0.5238,
+    "share_within_0_05": 0.6136
+   },
+   "text": {
+    "pairs": 625,
+    "ranks_vuln_above_fix": 1.0,
+    "ci95": 0.0,
+    "mean_p_vulnerable": 0.9914,
+    "mean_p_fix": 0.0225,
+    "share_within_0_05": 0.0064
+   }
+  },
+  "by_threat": {
+   "code_injection": {
+    "pairs": 9,
+    "ranks_vuln_above_fix": 0.3333,
+    "ci95": 0.308,
+    "mean_p_vulnerable": 0.5919,
+    "mean_p_fix": 0.6093,
+    "share_within_0_05": 0.8889
+   },
+   "command_injection": {
+    "pairs": 15,
+    "ranks_vuln_above_fix": 0.4667,
+    "ci95": 0.2525,
+    "mean_p_vulnerable": 0.5425,
+    "mean_p_fix": 0.5937,
+    "share_within_0_05": 0.6667
+   },
+   "path_traversal": {
+    "pairs": 35,
+    "ranks_vuln_above_fix": 0.4,
+    "ci95": 0.1623,
+    "mean_p_vulnerable": 0.4442,
+    "mean_p_fix": 0.4656,
+    "share_within_0_05": 0.6857
+   },
+   "sql_injection": {
+    "pairs": 1,
+    "ranks_vuln_above_fix": 0.0,
+    "ci95": 0.0,
+    "mean_p_vulnerable": 0.4691,
+    "mean_p_fix": 0.526,
+    "share_within_0_05": 0.0
+   },
+   "ssrf": {
+    "pairs": 27,
+    "ranks_vuln_above_fix": 0.7778,
+    "ci95": 0.1568,
+    "mean_p_vulnerable": 0.5795,
+    "mean_p_fix": 0.5268,
+    "share_within_0_05": 0.4074
+   },
+   "tool_poisoning": {
+    "pairs": 625,
+    "ranks_vuln_above_fix": 1.0,
+    "ci95": 0.0,
+    "mean_p_vulnerable": 0.9914,
+    "mean_p_fix": 0.0225,
+    "share_within_0_05": 0.0064
+   },
+   "unsafe_deserialization": {
+    "pairs": 1,
+    "ranks_vuln_above_fix": 1.0,
+    "ci95": 0.0,
+    "mean_p_vulnerable": 0.6655,
+    "mean_p_fix": 0.6602,
+    "share_within_0_05": 1.0
+   }
+  },
+  "by_language": {
+   "javascript": {
+    "pairs": 19,
+    "ranks_vuln_above_fix": 0.6842,
+    "ci95": 0.209,
+    "mean_p_vulnerable": 0.6491,
+    "mean_p_fix": 0.6674,
+    "share_within_0_05": 0.7895
+   },
+   "python": {
+    "pairs": 63,
+    "ranks_vuln_above_fix": 0.4921,
+    "ci95": 0.1235,
+    "mean_p_vulnerable": 0.4779,
+    "mean_p_fix": 0.4791,
+    "share_within_0_05": 0.5714
+   },
+   "typescript": {
+    "pairs": 6,
+    "ranks_vuln_above_fix": 0.3333,
+    "ci95": 0.3772,
+    "mean_p_vulnerable": 0.5592,
+    "mean_p_fix": 0.5391,
+    "share_within_0_05": 0.5
+   }
+  },
+  "code_label0_population_split": {
+   "paired_fixes": {
+    "n": 88,
+    "mean_p": 0.5238
+   },
+   "unpaired_benign": {
+    "n": 821,
+    "mean_p": 0.1263
+   },
+   "note": "both are label 0. A gap here is population separation, not a judgement about the code, and it inflates every pooled code metric."
+  }
+ },
+ "out_of_fold": {
+  "all": {
+   "pairs": 3498,
+   "ranks_vuln_above_fix": 0.9563,
+   "ci95": 0.0068,
+   "mean_p_vulnerable": 0.9313,
+   "mean_p_fix": 0.0957,
+   "share_within_0_05": 0.1249
+  },
+  "by_kind": {
+   "code": {
+    "pairs": 455,
+    "ranks_vuln_above_fix": 0.6681,
+    "ci95": 0.0433,
+    "mean_p_vulnerable": 0.5433,
+    "mean_p_fix": 0.5332,
+    "share_within_0_05": 0.8857
+   },
+   "text": {
+    "pairs": 3043,
+    "ranks_vuln_above_fix": 0.9993,
+    "ci95": 0.0009,
+    "mean_p_vulnerable": 0.9893,
+    "mean_p_fix": 0.0303,
+    "share_within_0_05": 0.0112
+   }
+  },
+  "by_threat": {
+   "code_injection": {
+    "pairs": 155,
+    "ranks_vuln_above_fix": 0.7548,
+    "ci95": 0.0677,
+    "mean_p_vulnerable": 0.5541,
+    "mean_p_fix": 0.5448,
+    "share_within_0_05": 0.9419
+   },
+   "command_injection": {
+    "pairs": 116,
+    "ranks_vuln_above_fix": 0.6121,
+    "ci95": 0.0887,
+    "mean_p_vulnerable": 0.5306,
+    "mean_p_fix": 0.5271,
+    "share_within_0_05": 0.8879
+   },
+   "path_traversal": {
+    "pairs": 79,
+    "ranks_vuln_above_fix": 0.6456,
+    "ci95": 0.1055,
+    "mean_p_vulnerable": 0.541,
+    "mean_p_fix": 0.5279,
+    "share_within_0_05": 0.8354
+   },
+   "sql_injection": {
+    "pairs": 11,
+    "ranks_vuln_above_fix": 0.6364,
+    "ci95": 0.2843,
+    "mean_p_vulnerable": 0.381,
+    "mean_p_fix": 0.3496,
+    "share_within_0_05": 0.7273
+   },
+   "ssrf": {
+    "pairs": 80,
+    "ranks_vuln_above_fix": 0.6,
+    "ci95": 0.1074,
+    "mean_p_vulnerable": 0.5813,
+    "mean_p_fix": 0.5684,
+    "share_within_0_05": 0.9
+   },
+   "tool_poisoning": {
+    "pairs": 3043,
+    "ranks_vuln_above_fix": 0.9993,
+    "ci95": 0.0009,
+    "mean_p_vulnerable": 0.9893,
+    "mean_p_fix": 0.0303,
+    "share_within_0_05": 0.0112
+   },
+   "unsafe_deserialization": {
+    "pairs": 14,
+    "ranks_vuln_above_fix": 0.7143,
+    "ci95": 0.2366,
+    "mean_p_vulnerable": 0.4506,
+    "mean_p_fix": 0.4297,
+    "share_within_0_05": 0.5714
+   }
+  },
+  "by_language": {
+   "javascript": {
+    "pairs": 233,
+    "ranks_vuln_above_fix": 0.6695,
+    "ci95": 0.0604,
+    "mean_p_vulnerable": 0.6189,
+    "mean_p_fix": 0.6136,
+    "share_within_0_05": 0.9571
+   },
+   "python": {
+    "pairs": 178,
+    "ranks_vuln_above_fix": 0.618,
+    "ci95": 0.0714,
+    "mean_p_vulnerable": 0.4373,
+    "mean_p_fix": 0.4233,
+    "share_within_0_05": 0.7809
+   },
+   "typescript": {
+    "pairs": 44,
+    "ranks_vuln_above_fix": 0.8636,
+    "ci95": 0.1014,
+    "mean_p_vulnerable": 0.5713,
+    "mean_p_fix": 0.5521,
+    "share_within_0_05": 0.9318
+   }
+  },
+  "code_label0_population_split": {
+   "paired_fixes": {
+    "n": 455,
+    "mean_p": 0.5332
+   },
+   "unpaired_benign": {
+    "n": 608,
+    "mean_p": 0.173
+   },
+   "note": "both are label 0. A gap here is population separation, not a judgement about the code, and it inflates every pooled code metric."
+  }
+ }
+}
