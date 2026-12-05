@@ -1,0 +1,15 @@
+# Versions measured on the Kaggle T4 image, 2026-12-03, by the model-c-env-check kernel:
+#   torch 2.11.0+cu130 | transformers 5.20.2 | Tesla T4, 15.6 GB
+#
+# transformers is pinned to the version Model C is TRAINED with, because parity_check.py
+# requires local CPU scores to match the Kaggle scores within 1e-3 and a tokenizer or
+# modelling change across majors is more than enough to break that. Re-measure and move
+# this pin together with the training kernel, never on its own.
+#
+# NB this is deliberately NOT Model A's pin (transformers==4.57.1). A is DeBERTa-v3, which
+# breaks on 5.x; C is ModernBERT, which needs >= 4.48 and runs on 5.20.2. The two services
+# have separate venvs, so both pins can hold at once.
+torch>=2.2
+transformers==5.20.2
+tokenizers>=0.21
+safetensors>=0.4

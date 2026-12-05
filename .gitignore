@@ -33,6 +33,9 @@ docs/
 .DS_Store
 __MACOSX/
 *.log
+# ...except a training run's own logs, which are kept as report provenance: a run that
+# dies before final_report.json leaves its log as the only record of the sweep.
+!training/model_c/runs/**/*.log
 .env
 .env.*
 
@@ -50,3 +53,18 @@ eval/results/*.jsonl
 # Model A weights (715 MB): download per model_a_service/README.md (Weights)
 model_a_service/model_a_v*/
 model_a_service/model_a_v1
+
+# Model C weights: download per model_c_service/README.md (Weights)
+model_c_service/model_c_v*/
+
+# Model C: derived from Talha's Kaggle datasets, regenerate with training/model_c/build_exclusions.py
+training/model_c/*_code_sha256.txt
+
+# Model C harvest: API responses (regenerate with harvest_ghsa.py; deleting it only costs rate limit)
+training/model_c/.cache/
+# Model C sources and dataset: third-party code under their own licences, and tens of MB.
+# Rebuild with harvest_*.py + build_c_dataset.py; the committed MANIFEST.json carries every
+# count and sha256 the report quotes, so the numbers stay checkable without the rows.
+training/model_c/raw/
+training/model_c/data/*.jsonl
+training/model_c/.kaggle_upload/
