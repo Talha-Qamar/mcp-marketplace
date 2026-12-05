@@ -26,6 +26,7 @@
 .sp-icon-sm { width: 12px; height: 12px; vertical-align: -1px; }
 .sp-muted { color: var(--text-3); }
 .sp-mono { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.sp-nowrap { white-space: nowrap; }
 .sp-meta { font-family: var(--font-mono); font-size: 12px; color: var(--text-3); }
 .sp-ok { color: var(--sp-pass); }
 .sp-bad { color: var(--sp-fail); }
