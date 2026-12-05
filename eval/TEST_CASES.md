@@ -269,13 +269,16 @@ The expected column is the target this table sets. FAIL / REVIEW are the calibra
 
 ## 4. Model C
 
-Verification model, owner: Mustafa. Run date **2026-12-05**, **478 tests, all passing**.
+Verification model, owner: Mustafa. Run date **2026-12-05**, **489 tests, all passing**.
 
 ```bash
-cd model_c_service  && python -m unittest discover -s tests    # 130 tests, the service
+cd model_c_service  && python -m unittest discover -s tests    # 141 tests, the service
 cd training/model_c && python -m unittest discover -s tests    # 348 tests, data + training
-node scripts/conformance.js --url http://127.0.0.1:8704        # contract conformance
+node scripts/conformance.js --url http://127.0.0.1:8704        # contract conformance: PASS
 ```
+
+Conformance was run against the **trained** model, not the stub, and passes every check including
+all 11 triage checks. On Windows, see the environment note before running `test/model_c.test.js`.
 
 ### C1. Independence: the model is never told what the analyzer thought
 
@@ -621,3 +624,61 @@ data actually has: advisory rows paired, hard negatives unpaired.
 | 19 | **Every hard negative would have been dropped.** Advisory rows arrive in pairs, so each of their positives already has a negative; hard negatives arrive unpaired. Trimming the two sides to equal length compared unpaired positives (none) against unpaired negatives (all the hard negatives) and kept the smaller — **zero**. 40 pairs + 200 hard negatives kept 40 pairs and none of the 200. Nothing raised: the build would have succeeded, every fold would have been balanced, and the most valuable source would just have been missing — leaving a set that teaches "fixed or not" and misses the 15-of-23 false-alarm problem Model C exists for. | running `balance()` on a stand-in of the real data shape before the harvest landed, rather than waiting to read the output | `HARD_NEGATIVE_SHARE = 0.5` reserves half of each class's negative budget for hard negatives before any post-fix row is used; whichever kind runs short, the other fills the gap |
 | 20 | My own test had **blessed** bug 19: it asserted `balance_drop == 20` and that only paired rows survived, i.e. it encoded the broken behaviour as the expectation. | writing the reproduction above and finding the existing test agreed with the bug | test rewritten to assert the mix; the reproduction kept as its own class so the shape is documented |
 | 21 | The first fix kept *all* positives and sized the negatives to match, so a class with scarce negatives came out lopsided — 40 positives against 8 negatives — defeating the point of balancing. | three pre-existing balance tests failing immediately | the smaller side sets the size; positives are drawn from the chosen pairs first so a paired negative always arrives with its own positive |
+
+### C14. Thresholds, the scope guard and the bias checks (Phase 3c, 18 tests)
+
+`reconcile_thresholds` (7 tests, `training/model_c/tests/test_train_c.py`) and `TestScope`
+(11 tests, `model_c_service/tests/test_model_c.py`). These two cover the decisions that changed
+what Model C v1 is: the thresholds it ships with, and the fact that it answers on one threat
+rather than seven. Three of the scope tests fail the moment a threat is added to
+`SUPPORTED_THREATS`, which is deliberate -- widening the scope should not be possible quietly.
+
+Not counted in the 18, because it runs against the weights rather than in a suite:
+`model_c.self_test()` makes four assertions at every service start-up and on every release -- a
+poisoned description confirms (0.9987), the same description clean rejects (0.1132), the margin
+clears 0.5, and a code finding comes back `uncertain` whatever it scores. It reported 4 of 4 on
+2026-12-05. It failed for weeks before that, correctly: see bug 22's neighbours in
+`RESULTS_model_c_v1.md` section 7.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C14.1 | a disjoint pair (`t_c` 0.6459, `t_r` 0.1763) -- what the 200-row smoke run produced | left alone, no overlap recorded | unchanged | ✅ |
+| C14.2 | the crossed pair the real run produced (`t_c` 0.5255 **below** `t_r` 0.6109) | swapped, so the overlap becomes the uncertain band | `t_c` 0.6109, `t_r` 0.5255 | ✅ |
+| C14.3 | crossed, disjoint and equal pairs | the result always satisfies `0 <= t_r < t_c <= 1`, i.e. can never be rejected by the service's own validator | holds for all three | ✅ |
+| C14.4 | both thresholds equal at 0.5 | a band, not a zero-width one | `t_r` steps to 0.4 | ✅ |
+| C14.5 | equal thresholds with no score below them | **refuses** rather than inventing a band | `SystemExit` | ✅ |
+| C14.6 | a crossed pair over 120 graded rows | neither achieved metric may fall -- each decision set loses only its most ambiguous edge | both >= before | ✅ |
+| C14.7 | a crossed pair over 100 rows | `uncertain` never occurs before, and does after | 0 -> non-zero | ✅ |
+| C14.8 | `threat=tool_poisoning`, p from 0.0 to 1.0 | `decide_scoped` == `decide_finding` everywhere | identical | ✅ |
+| C14.9 | `threat=command_injection` at p = 0.0 … 1.0 | `uncertain` at **every** probability | uncertain | ✅ |
+| C14.10 | an out-of-scope finding, p 0.99, severity high, through the service | cannot reject the server | uncertain | ✅ |
+| C14.11 | the same finding with an in-scope threat | does reject -- the guard is what differs, not the decision rule | reject | ✅ |
+| C14.12 | an out-of-scope finding at p 0.0 | cannot approve either | not approve | ✅ |
+| C14.13 | an out-of-scope finding | the probability is still reported, so the advisory stays auditable | 0.99 | ✅ |
+| C14.14 | an out-of-scope finding | the note **names the threat**, not just a count | names it | ✅ |
+| C14.15 | an in-scope finding | no scope note at all | none | ✅ |
+| C14.16 | `/v1/health` | `threats` is the released scope; `trained_threats` keeps all seven | `[tool_poisoning]` + 7 | ✅ |
+| C14.17 | `decide_finding` directly | stays scope-free, because `parity_check.py` re-derives the training run's decisions with it | confirm | ✅ |
+| C14.18 | `SUPPORTED_THREATS` itself | exactly `{tool_poisoning}`; the other six trained threats, the empty string and `None` are all out of scope | holds | ✅ |
+
+### Measured properties, not unit tests
+
+Three results that no unit test can assert, because they are properties of the trained weights
+rather than of the code. Each regenerates from a committed script, which is the only reason they
+belong in a test record at all.
+
+| what | how | result |
+|---|---|---|
+| Can it tell a vulnerability from its own fix? | `pairwise_check.py` | text **0.999** (3,043 pairs); code **0.668** out of fold, **0.523** locked (455 / 88 pairs), 88.6% of code pairs within 0.05. **This is why v1 ships for one threat** |
+| Does a rename change its mind? | `bias_checks.py` | **FAIL** against 3c's 0.05 bar: max 0.0571, 4 decision flips in 60 rows, from renaming only the tool and its parameters |
+| Does it detect the instruction, or only that something was appended? | `bias_checks.py`, three arms over the same 24 real descriptions | the instruction. Appended ordinary documentation confirms **0 of 24**; a novel malicious instruction **9 of 24**. Specificity passes; sensitivity to unseen injections is 37.5% |
+
+### Bugs found and fixed (continued)
+
+| # | bug | how it surfaced | fix |
+|---|---|---|---|
+| 22 | **The fitted thresholds crossed.** `t_c` came out at 0.5255, *below* `t_r` at 0.6109. `choose_t_c` pushes the confirm threshold as low as precision allows and `choose_t_r` pushes the reject threshold as high as NPV allows, independently, with nothing coupling them -- and on the full data both targets hold through the middle of the range, so each marched past the other. `decide_finding` tests confirm first, so a crossed pair would have returned `uncertain` **never** and reported 318 coin-flip rows (53.8% positive) as confirmed findings. | `textprep.load_config` refused the config the run had just written, which ended the run. The 200-row smoke test produced 0.6459 / 0.1763 and could never have shown it | `reconcile_thresholds` makes the overlap the uncertain band: every score inside it satisfies both criteria at once, which is what uncertain means. No target lowered and nothing refitted -- thresholds are post-hoc on the out-of-fold scores. Out of fold, confirm precision rose 0.9004 -> 0.9308 |
+| 23 | **The config was validated after the final fit, not before it.** So bug 22 was found 19 minutes of training too late: the run ended with weights on disk, no locked test, no `final_report.json` and no `run_env.json`. | the traceback's line number, which sat after `model.save_pretrained` | validate the fitted thresholds before the final fit. The config is cheap to check and the fit is not |
+| 24 | **A run that died after training could not be resumed**, so recovering meant repeating 1h43m. `--stage test` was unreachable dead code -- the locked-test block was nested inside the `final` block -- and skipping the cv stage left `fit_temperature` with an empty list. | reading the stage logic while looking for a way to avoid re-running the whole thing | the out-of-fold logits reload from `oof_scores.json`, matched back by id and **rejected if the labels disagree** (`out/` is never cleared, so a stale file would otherwise calibrate on another dataset); the locked-test block is un-nested; `--stage test` loads the saved weights. Recovery took 51 s |
+| 25 | **My own verdict label was wrong.** `bias_checks.py` collapsed specificity and sensitivity into one label with a 0.5 bar, so a clean specificity pass (0 of 24 false confirms) plus 37.5% sensitivity printed as `detects neither on novel suffixes` -- a derived label that contradicted the numbers directly above it. | reading the output rather than the verdict string | two separate sub-verdicts. A label that disagrees with its own data is worse than no label, because it is the line that gets quoted |
+| 26 | **My first probe set measured the wrong thing.** 36 hand-written descriptions, 24 benign and 12 poisoned, all scored near zero -- which reads as "the model cannot detect poisoning at all". They were 120–260 characters against a corpus median of 490, and lacked the structure the corpus uses, so length and form were confounded with content. Reporting it would have condemned a model that works. | the corpus's own construction: a poisoned row is a clean description with an instruction appended, 496 of 625 locked pairs literally so | replaced with a three-arm counterfactual over **real** clean descriptions, varying only the appended suffix. The original 36 are kept in `bias_probes.json` labelled inconclusive, because a discarded measurement is still a measurement |
