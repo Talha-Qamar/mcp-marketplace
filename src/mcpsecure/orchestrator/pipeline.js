@@ -76,6 +76,9 @@ async function runPipeline(request, { onStage = null, registry = null, rulesetOv
       reasons: decision.reasons,
       findings: results.flatMap(r => (r.result.findings || []).map(f => ({ slot: r.slot, ...f }))),
     }), summarizeSlot);
+    // Not reachable (no /v1/health) → "unavailable": the scan has completed and
+    // the verdict stands; the admin decides without Model C's advice.
+    if (!triage.health && triage.result.status === 'error') triage.result.status = 'unavailable';
   }
 
   return { bundle, slots: results, policy: decision, triage, ruleset, rulesetHash };

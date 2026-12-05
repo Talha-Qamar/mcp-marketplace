@@ -1,0 +1,48 @@
+# CI for MCP Secure: runs the Node tests and the AST analyzer's pytest suite.
+# Tests that need the Model A/B services skip themselves when those venvs are not
+# installed, so this job runs everything that does not need model weights.
+name: CI
+
+on:
+  push:
+    branches: [main, final1/models-abc]
+  pull_request:
+    branches: [main, final1/models-abc]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node tests + AST analyzer pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20          # minimum in package.json "engines"
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"    # the AST service and Python tool discovery run on python3
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install AST analyzer (with pytest)
+        run: python -m pip install -e "ast_taint_analyzer[dev]"
+
+      - name: Node tests
+        run: node --test --test-concurrency=1 test/*.test.js
+
+      - name: AST analyzer pytest
+        working-directory: ast_taint_analyzer
+        run: python -m pytest -q

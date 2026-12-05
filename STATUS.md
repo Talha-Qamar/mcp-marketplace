@@ -5,16 +5,20 @@ Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
 
 | Model | Job | Service (port) | Training code | Weights source | Pinned hash (`ruleset.json → analyzerPins`) | Latest report |
 |---|---|---|---|---|---|---|
-| **A** v1 | tool poisoning + PMA in descriptions (DeBERTa-v3-base) | `model_a_service/` (:8703) | `training/model_a/` | `kaggle kernels output muhammadtalhaqamar/model-a-v1-deberta`, folder `model_a_v1/` (not in git). `model.safetensors` sha256 `c0381322…09b33bd3` | `model_a sha256:05dd04d4…` | `training/model_a/RESULTS_model_a_v1.md`, `HANDOFF_MODEL_A.md` |
+| **A** v1.3 (locked) | tool poisoning + PMA in descriptions (DeBERTa-v3-base) | `model_a_service/` (:8703) | `training/model_a/build_v13.py`, `training/model_a/kaggle_v13/` | `kaggle kernels output muhammadtalhaqamar/model-a-v13`, folder `model_a_v13/` (not in git). `model.safetensors` sha256 `83c560ea…5296b3d5` | `model_a sha256:7954c15e…` | `model_a_service/MODEL_CARD.md`, `eval/results/model_a_v13_compare.md`, `eval/TEST_CASES.md` §2 |
+| **A** v1 (previous) | same | kept for comparison as `model_a_v1/` (`MODEL_A_DIR`) | `training/model_a/` | `muhammadtalhaqamar/model-a-v1-deberta`; sha256 `c0381322…09b33bd3` | not pinned | `training/model_a/RESULTS_model_a_v1.md` |
 | **A** v1.1 | candidate retrain | — | Kaggle kernel `muhammadtalhaqamar/model-a-v11` | kernel output (status: COMPLETE, not yet compared) | — | pending Phase 1c |
 | **B** v8.2 | vulnerable code, 6 CWE classes (UniXcoder + LoRA r32) | `model_b_service/` (:8765) | `training/model_b/kaggle_v8/` (pulled kernel `model-b-v8`) | adapter in git: `model_b_service/model_b_v8/` | `model_b sha256:3276ec25…` | `MODEL_B_REPORT.md`, `model_b_service/MODEL_CARD.md`, `training/model_b/NOTES_v8.md` |
-| **B** v8.3 | retrain candidate | — | `training/model_b/` | — | — | pending Phase 2 |
-| **C** v1 | verification of REVIEW findings (advisory only) | `model_c_service/` (:8704), **service built, model not trained** | `training/model_c/` — pipeline complete, 201 tests; data harvest **blocked on `gh auth login`** | — | — | `training/model_c/DATASET_REPORT.md`, `model_c_service/MODEL_CARD.md` (numbers pending Phase 3b/3c) |
+| **B** v8.3 | retrain candidate (`unix_r32_pair`) | not released | `training/model_b/kaggle_v83/` | kernel output `muhammadbintaimur/model-b-v83` | — | `eval/results/model_b_v83_final.md`: fails the acceptance gate (fewer false alarms, lower recall at FAIL); v8.2 stays |
+| **C** v1 | verification of REVIEW findings (advisory only) | `model_c_service/` (:8704), built; model trained, **scoped to `tool_poisoning`** (see RESULTS §8) | `training/model_c/`, kernel `training/model_c/kaggle/train_c.py` | not in git: `model.safetensors` sha256 `e7027125…c8a7be0b`, artifact `f3048ee0…e77f0ccb` | — (advisory; Phase 4 records it) | `training/model_c/RESULTS_model_c_v1.md`, `training/model_c/DATASET_REPORT.md`, `eval/TEST_CASES.md` §4; `model_c_service/MODEL_CARD.md` still pending |
 | AST taint | deterministic code analyzer | `ast_taint_analyzer/` (:8701) | — | — | — | `README.md` |
 
 ## Notes
 
-- Policy version: `policy-v7`.
+- Policy version: `policy-v8` (v8 adds the text-threat rules: Model A poison ≥ fail → FAIL; PMA alone ≤ REVIEW;
+  `indicator_rule` / `metadata_mismatch` alone = REVIEW).
+- Model C slot is wired on :8704 (`config/analyzers.json`). Until `model_c_service/` lands, `MCS_MODEL_C_STUB=1`
+  runs `scripts/model_c_stub.py` (fixed answers, integration and tests only).
 - `training/model_a/` is copied from the local Model A notes (`model_a_scripts/` + reports); the data
   itself is on Kaggle (`muhammadtalhaqamar/model-a-v1-data`).
 - Model B's local `dataset_v8/` build scripts are not on this machine. The training kernel is in
@@ -49,3 +53,15 @@ Work branch: `final1/models-abc` (cut from `main`, `feat/model-a` merged in).
 | 2026-12-04 | v8.3's 123 `mcp_hardneg` rows were **already in v8.2**: 123/123 code hashes and 123/123 repos match. v8.3 re-labelled existing rows rather than collecting new code, so the 792-repo exclusion set is unchanged. The 17 repo names are recorded in `exclusions.json`. | Mustafa |
 | 2026-12-04 | Hard negatives are labelled by **measured** taint reachability (`taint_label.py`), not by the assumption that a server with no advisory is safe. Reachable-and-unsanitized functions are excluded rather than labelled either way, and counted. | Mustafa |
 | 2026-12-04 | A harvest request that fails on a network error is no longer cached: `null` in the cache is indistinguishable from a 404, so a dropped connection used to become a permanently missing row. | Mustafa |
+| 2026-12-05 | **Deviation from the brief:** training ran on Mustafa's RTX 3080 under WSL, not the Kaggle T4 the brief specifies. Kaggle's OAuth token expires every 3 h without refreshing, the queue ran for hours, and `push.py` pushed the kernel before the dataset finished processing, so the first run died on an empty `/kaggle/input`. Disclosed in `RESULTS_model_c_v1.md` §1 and §7. | Mustafa |
+| 2026-12-05 | The fitted thresholds **crossed** (`t_c` 0.5255 below `t_r` 0.6109): both targets were met across the middle of the range, so each search ran past the other. `reconcile_thresholds` makes the overlap the uncertain band (`t_c` 0.6109, `t_r` 0.5255). A crossed pair would have returned `uncertain` never, and reported 318 coin-flip rows as confirmed. | Mustafa |
+| 2026-12-05 | **v1 is scoped to `tool_poisoning`.** Pairwise vulnerable-vs-its-own-fix is 0.999 on text but 0.668 out-of-fold and 0.523 on the locked test for code, with 88.6% of code pairs within 0.05. The pooled code numbers come from separating advisory provenance (paired fixes 0.533) from unrelated benign code (0.173), not from judging the code. Code is reported as a measured negative result. | Mustafa |
+| 2026-12-05 | `model_c.self_test()` is **left failing** and release is therefore blocked. It probes `command_injection` code, now out of scope, and the model ranks a safe function above a vulnerable one. Not edited to pass. | Mustafa |
+
+
+## Final-1 retrains (in progress)
+| model | data | Kaggle kernel | state |
+|---|---|---|---|
+| A v1.2 | `model-a-v12-data` (public sources only, no LLM-generated training rows; see `training/DATASET_SOURCES_final1.md`) | `muhammadtalhaqamar/model-a-v12` | done; not chosen (PMA dropped, no poison FAIL threshold; `eval/results/model_a_v12_compare.md`) |
+| B v8.3 | `model-b-v83-data` (eval repos removed, 123 MCP hard negatives, 1,157 twin pairs) | `muhammadtalhaqamar/model-b-v83` | sweeps 1+2 done, winner `unix_r32_pair` (`eval/results/model_b_v83_sweep.md`); final run done on `muhammadbintaimur/model-b-v83`; fails the gate, v8.2 stays (`eval/results/model_b_v83_final.md`) |
+| A v1.3 | `model-a-v13-data` (v1.2 + research-backed PMA with paired neutral twins; see `training/DATASET_SOURCES_final1.md`) | `muhammadtalhaqamar/model-a-v13` | done 2026-12-03; **locked** (released into `model_a_service/`, parity PASS); hand-written set still to be reported (`eval/results/model_a_v13_compare.md`) |

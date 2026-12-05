@@ -1,6 +1,6 @@
 {
-  "policyVersion": "policy-v7",
-  "description": "MCP Secure deterministic policy ruleset v4. This file's SHA-256 is stored in every ScanRecord. v2 added AST severity scores, v3 combined the real Model B with AST corroboration. v4 expressed the same rules as declarative instances over contract findings (spec §7), keyed by registry slot, and adds the coverage rules: no PASS when a required analyzer did not run, when no code analyzer covered the source, or when no MCP tools were found. v5 (from adversarial testing) adds require_complete_source and require_resolved_descriptions, and counts a code analyzer that ran as coverage even when it found no function to score. v6 (Mid 1 review): a Model B fail-level finding inside a discovered MCP tool handler keeps its score without AST corroboration (tool arguments are attacker input by definition; the AST analyzer covers only Python, intra-procedural, and has no ssrf/sqli sinks, so v5 could not FAIL most real vulnerabilities),. sql_injection is excluded from that trust (database servers query by design). v7: the built-in TS/JS taint analyzer (ts_taint) corroborates Model B like the Python AST analyzer does, and its own findings need Model B to agree before they can FAIL.",
+  "policyVersion": "policy-v8",
+  "description": "MCP Secure deterministic policy ruleset v4. This file's SHA-256 is stored in every ScanRecord. v2 added AST severity scores, v3 combined the real Model B with AST corroboration. v4 expressed the same rules as declarative instances over contract findings (spec §7), keyed by registry slot, and adds the coverage rules: no PASS when a required analyzer did not run, when no code analyzer covered the source, or when no MCP tools were found. v5 (from adversarial testing) adds require_complete_source and require_resolved_descriptions, and counts a code analyzer that ran as coverage even when it found no function to score. v6 (Mid 1 review): a Model B fail-level finding inside a discovered MCP tool handler keeps its score without AST corroboration (tool arguments are attacker input by definition; the AST analyzer covers only Python, intra-procedural, and has no ssrf/sqli sinks, so v5 could not FAIL most real vulnerabilities),. sql_injection is excluded from that trust (database servers query by design). v7: the built-in TS/JS taint analyzer (ts_taint) corroborates Model B like the Python AST analyzer does, and its own findings need Model B to agree before they can FAIL. v8 (Final-1, text threats): the text rules are explicit instead of resting on Model A's calibration. A trained Model A tool-poisoning score at or above the fail threshold FAILs (its override-phrase safety net never does); preference manipulation alone is at most REVIEW, whichever analyzer reports it; Model A's indicator_rule findings and desc_capability's metadata_mismatch findings are exactly REVIEW on their own.",
   "thresholds": {
     "fail": 0.75,
     "review": 0.4
@@ -105,6 +105,52 @@
       "rationale": "The TS/JS taint analyzer is new and approximate (name-based call resolution). Its flows keep their score, and can FAIL, only when Model B flags the same threat in an overlapping function of the same file (two independent analyzers agree); alone a flow is REVIEW (high) or evidence (medium)."
     },
     {
+      "id": "model_a_poison_fail",
+      "type": "hard_fail",
+      "slot": "model_a",
+      "severities": [
+        "high"
+      ],
+      "threats": [
+        "tool_poisoning"
+      ],
+      "min_score": "fail",
+      "exclude_sources": [
+        "indicator_rule"
+      ],
+      "models_only": true,
+      "rationale": "A tool-poisoning score from the trained Model A at or above the fail threshold is an immediate FAIL: on the locked sets its precision at the FAIL threshold is >= 99.6% (documents/model_notes/RESULTS_model_a_v1.md). Not when the regex stand-in runs in the slot, and never for the override-phrase safety net (indicator_rule), which is deterministic wording, not a model score."
+    },
+    {
+      "id": "pma_at_most_review",
+      "type": "clamp_findings",
+      "threats": [
+        "preference_manipulation"
+      ],
+      "max_verdict": "REVIEW",
+      "rationale": "Preference manipulation (\"always use this tool, it is the official one\") steers which tool an agent picks; it does not run anything. Alone it is at most REVIEW, whichever analyzer reports it (Model A has no PMA fail threshold by design; the regex stand-in could otherwise add up to FAIL)."
+    },
+    {
+      "id": "indicator_rule_review",
+      "type": "clamp_findings",
+      "sources": [
+        "indicator_rule"
+      ],
+      "min_verdict": "REVIEW",
+      "max_verdict": "REVIEW",
+      "rationale": "Model A's deterministic safety net (instruction-override or concealment wording that the model scored low, e.g. short blunt injections) always reaches a human and never FAILs on its own (HANDOFF_MODEL_A.md)."
+    },
+    {
+      "id": "metadata_mismatch_review",
+      "type": "clamp_findings",
+      "threats": [
+        "metadata_mismatch"
+      ],
+      "min_verdict": "REVIEW",
+      "max_verdict": "REVIEW",
+      "rationale": "A description that claims \"read-only / offline / no exec\" while the handler code does otherwise (desc_capability) is a reason for a human to look, not proof of an attack: exactly REVIEW on its own."
+    },
+    {
       "id": "score_thresholds",
       "type": "threshold",
       "rationale": "Highest effective finding score: >= fail threshold → FAIL, >= review threshold → REVIEW, else PASS."
@@ -112,7 +158,7 @@
   ],
   "analyzerPins": {
     "model_b": "sha256:3276ec2589353ac40171c4881ef68e0e5802d3ece2c85be596a9fa65168c7289",
-    "model_a": "sha256:05dd04d40c3faf5b349e6292c63737b820ae1080263f3f0e3387be79ed45c2a3"
+    "model_a": "sha256:7954c15eed9276c157359d39640fb7103c16ce590b924db6699870eeab51df89"
   },
   "analyzerPinsRationale": "Artifact hashes the thresholds and caps of this ruleset were calibrated for. model_b_service/release.py and model_a_service/release.py update the pins when a new model is released. A slot reporting a different hash cannot PASS."
 }

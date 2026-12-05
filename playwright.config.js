@@ -23,6 +23,6 @@ module.exports = defineConfig({
     timeout: 300_000,
     reuseExistingServer: false,
     // Own analyzer instances, so E2E never shares (or stops) the ones another run uses.
-    env: { E2E_PORT: String(PORT), AST_TAINT_URL: 'http://127.0.0.1:8711', MODEL_B_URL: 'http://127.0.0.1:8775' },
+    env: { E2E_PORT: String(PORT), AST_TAINT_URL: 'http://127.0.0.1:8711', MODEL_B_URL: 'http://127.0.0.1:8775', MODEL_A_URL: 'http://127.0.0.1:8713', MODEL_C_URL: 'http://127.0.0.1:8714' },
   },
 });

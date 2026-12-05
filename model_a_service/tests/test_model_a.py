@@ -2,7 +2,7 @@
 
     .venv/bin/python -m unittest discover -s tests -v
 
-Needs the weights (MODEL_A_DIR or model_a_v1/); the model-backed tests are skipped without them.
+Needs the weights (MODEL_A_DIR or model_a_v13/); the model-backed tests are skipped without them.
 The contract-schema check needs the marketplace's contracts/ folder (it is next to this service).
 """
 import copy

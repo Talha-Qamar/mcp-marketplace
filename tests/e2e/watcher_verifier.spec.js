@@ -1,18 +1,21 @@
 const { test, expect } = require('@playwright/test');
 
+// The watcher table is ordered by last check, so pick the Weather Tools row by name, not the first row.
+const weatherRow = page => page.locator('tr', { hasText: 'Weather Tools' });
+
 test('watcher: a docs-only update keeps the fingerprint; bait-and-switch re-scans and FAILs', async ({ page }) => {
   await page.goto('/watcher');
   const update = type => page.waitForResponse(r => r.url().includes('/simulate-update') && r.request().postData().includes(type), { timeout: 150_000 });
 
   const docsDone = update('docs_only');
-  await page.getByRole('button', { name: /Docs Only/ }).first().click();
+  await weatherRow(page).getByRole('button', { name: /Docs Only/ }).click();
   const docs = await (await docsDone).json();
   expect(docs.fingerprintChanged).toBe(false);
   expect(docs.rescanned).toBe(false);
 
   await page.goto('/watcher');
   const baitDone = update('bait_and_switch');
-  await page.getByRole('button', { name: /Bait/ }).first().click();
+  await weatherRow(page).getByRole('button', { name: /Bait/ }).click();
   const bait = await (await baitDone).json();
   expect(bait.fingerprintChanged).toBe(true);
   expect(bait.newVerdict).toBe('FAIL');

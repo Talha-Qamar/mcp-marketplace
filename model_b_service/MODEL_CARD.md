@@ -104,6 +104,8 @@ marketplace, where only tool functions are analysed) and from AST + Model B agre
   test_mcp_new and the wild set are the checks for that shortcut.
 - One reviewer labelled the pairs.
 - More synthetic cmdi examples (640) than real ones (268).
+- A Final-1 retrain (v8.3) cut false alarms (wild FAIL 9.5% → 3.5%) but caught fewer vulnerable functions at
+  FAIL, so it failed the acceptance gate and this v8.2 model stays released (`MODEL_B_REPORT.md` §12.1).
 
 ## Reproduce
 

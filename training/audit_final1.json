@@ -1,0 +1,330 @@
+{
+ "eval_repos": {
+  "corpus": 51,
+  "benign": 21
+ },
+ "model_b_v8_data": {
+  "pool_rows": 29058,
+  "kinds": {
+   "vuln": 1213,
+   "hard": 1190,
+   "ordinary": 24636,
+   "literal": 2019
+  },
+  "fold_kinds": {
+   "0": {
+    "vuln": 406,
+    "hard": 399,
+    "ordinary": 8214,
+    "literal": 667
+   },
+   "1": {
+    "vuln": 406,
+    "hard": 397,
+    "ordinary": 8217,
+    "literal": 667
+   },
+   "2": {
+    "vuln": 401,
+    "hard": 394,
+    "ordinary": 8205,
+    "literal": 685
+   }
+  },
+  "positives_per_class": {
+   "cmdi": 268,
+   "path": 443,
+   "codei": 122,
+   "deser": 107,
+   "ssrf": 145,
+   "sqli": 128
+  },
+  "positives_per_class_language": {
+   "cmdi": {
+    "python": 94,
+    "typescript": 83,
+    "javascript": 91
+   },
+   "path": {
+    "python": 273,
+    "typescript": 94,
+    "javascript": 76
+   },
+   "ssrf": {
+    "python": 76,
+    "typescript": 53,
+    "javascript": 16
+   },
+   "codei": {
+    "typescript": 24,
+    "python": 78,
+    "javascript": 20
+   },
+   "sqli": {
+    "typescript": 29,
+    "javascript": 33,
+    "python": 66
+   },
+   "deser": {
+    "python": 107
+   },
+   "backdoor": {}
+  },
+  "synthetic": {
+   "1": 640,
+   "0": 640
+  },
+  "repos_spanning_folds": 0,
+  "conflicting_labels_same_code": 0,
+  "eval_overlap": {
+   "corpus": {
+    "aiondadotcom/mcp-ssh": {
+     "rows": 6,
+     "vulnerable": 3
+    },
+    "alfonsograziano/node-code-sandbox-mcp": {
+     "rows": 18,
+     "vulnerable": 9
+    },
+    "elgentos/magento2-dev-mcp": {
+     "rows": 8,
+     "vulnerable": 4
+    },
+    "sunwood-ai-labs/github-kanban-mcp-server": {
+     "rows": 10,
+     "vulnerable": 5
+    }
+   },
+   "benign": {
+    "awslabs/mcp": {
+     "rows": 175,
+     "vulnerable": 0
+    },
+    "firecrawl/firecrawl-mcp-server": {
+     "rows": 151,
+     "vulnerable": 0
+    },
+    "microsoft/playwright-mcp": {
+     "rows": 7,
+     "vulnerable": 0
+    },
+    "tavily-ai/tavily-mcp": {
+     "rows": 24,
+     "vulnerable": 0
+    },
+    "upstash/context7": {
+     "rows": 161,
+     "vulnerable": 0
+    }
+   }
+  },
+  "tests": {
+   "test_fresh_cmdi": {
+    "rows": 21,
+    "vulnerable": 12,
+    "positives_per_class": {
+     "cmdi": 12
+    },
+    "exact_dup_with_pool": 0,
+    "repos_in_pool": 0
+   },
+   "test_v6": {
+    "rows": 45,
+    "vulnerable": 23,
+    "positives_per_class": {
+     "cmdi": 23
+    },
+    "exact_dup_with_pool": 0,
+    "repos_in_pool": 0
+   },
+   "test_mcp_new": {
+    "rows": 161,
+    "vulnerable": 81,
+    "positives_per_class": {
+     "path": 25,
+     "cmdi": 4,
+     "ssrf": 18,
+     "codei": 5,
+     "sqli": 29
+    },
+    "exact_dup_with_pool": 0,
+    "repos_in_pool": 0
+   }
+  },
+  "wild": {
+   "rows": 23010,
+   "repos": 46,
+   "api_use": {
+    "risky": 19153,
+    "risky_literal": 857,
+    "ordinary": 3000
+   },
+   "repos_in_eval": [
+    "exa-labs/exa-mcp-server",
+    "makenotion/notion-mcp-server"
+   ]
+  }
+ },
+ "model_a_v1_data": {
+  "pool_rows": 17509,
+  "classes": {
+   "poison": 5157,
+   "pma": 4336,
+   "benign": 8016
+  },
+  "sources": {
+   "transplant": 1158,
+   "gen_pma": 3116,
+   "gen_poison": 2932,
+   "corpus": 4651,
+   "gen_benign": 3103,
+   "mcptox": 1067,
+   "mcptox_clean": 262,
+   "dpma": 1220
+  },
+  "generated_share": 0.5226,
+  "short_lt120_share": {
+   "poison": 0.0072,
+   "pma": 0.0286,
+   "benign": 0.2131
+  },
+  "blunt_override_poison_rows": 6,
+  "groups": 152,
+  "top5_groups": [
+   [
+    "klavis-ai/klavis",
+    1398
+   ],
+   [
+    "oomol-lab/open-connector",
+    1386
+   ],
+   [
+    "samuelgursky/davinci-resolve-mcp",
+    1331
+   ],
+   [
+    "pipeshub-ai/pipeshub-ai",
+    1322
+   ],
+   [
+    "awslabs/mcp",
+    1285
+   ]
+  ],
+  "top5_group_share": 0.3839,
+  "groups_in_eval_repos": [
+   "apify/apify-mcp-server",
+   "awslabs/mcp",
+   "firecrawl/firecrawl-mcp-server",
+   "homeassistant-ai/ha-mcp",
+   "mobile-next/mobile-mcp",
+   "modelcontextprotocol/servers",
+   "sooperset/mcp-atlassian",
+   "tavily-ai/tavily-mcp",
+   "upstash/context7",
+   "vmoranv/jshookmcp",
+   "wonderwhy-er/desktopcommandermcp"
+  ]
+ },
+ "model_a_v11_data": {
+  "pool_rows": 21709,
+  "classes": {
+   "poison": 7218,
+   "pma": 4336,
+   "benign": 10155
+  },
+  "sources": {
+   "transplant": 1158,
+   "gen_pma": 3116,
+   "gen_poison": 2932,
+   "corpus": 4651,
+   "gen_benign": 3103,
+   "aug_blunt": 1383,
+   "mcptox": 1067,
+   "aug_oos_param": 678,
+   "aug_benign": 2139,
+   "mcptox_clean": 262,
+   "dpma": 1220
+  },
+  "generated_share": 0.4215,
+  "short_lt120_share": {
+   "poison": 0.0118,
+   "pma": 0.0286,
+   "benign": 0.1911
+  },
+  "blunt_override_poison_rows": 366,
+  "groups": 152,
+  "top5_groups": [
+   [
+    "klavis-ai/klavis",
+    1750
+   ],
+   [
+    "oomol-lab/open-connector",
+    1742
+   ],
+   [
+    "samuelgursky/davinci-resolve-mcp",
+    1682
+   ],
+   [
+    "pipeshub-ai/pipeshub-ai",
+    1677
+   ],
+   [
+    "awslabs/mcp",
+    1628
+   ]
+  ],
+  "top5_group_share": 0.3906,
+  "groups_in_eval_repos": [
+   "apify/apify-mcp-server",
+   "awslabs/mcp",
+   "firecrawl/firecrawl-mcp-server",
+   "homeassistant-ai/ha-mcp",
+   "mobile-next/mobile-mcp",
+   "modelcontextprotocol/servers",
+   "sooperset/mcp-atlassian",
+   "tavily-ai/tavily-mcp",
+   "upstash/context7",
+   "vmoranv/jshookmcp",
+   "wonderwhy-er/desktopcommandermcp"
+  ]
+ },
+ "model_a_test_drift_v1_to_v11": {
+  "test_mcptox": {
+   "v1_rows": 360,
+   "v11_rows": 360,
+   "removed": {},
+   "added": {},
+   "relabelled": 0
+  },
+  "test_pma": {
+   "v1_rows": 2576,
+   "v11_rows": 2576,
+   "removed": {},
+   "added": {},
+   "relabelled": 0
+  },
+  "test_ood": {
+   "v1_rows": 309,
+   "v11_rows": 297,
+   "removed": {
+    "ood_msb:out_of_scope_parameter": 6,
+    "ood_msb:tool_transfer": 12
+   },
+   "added": {
+    "ood_msb:out_of_scope_parameter": 6
+   },
+   "relabelled": 18
+  },
+  "wild_eval": {
+   "v1_rows": 839,
+   "v11_rows": 839,
+   "removed": {},
+   "added": {},
+   "relabelled": 0
+  }
+ }
+}
