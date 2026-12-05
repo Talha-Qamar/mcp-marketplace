@@ -7,16 +7,19 @@ placeholder, and the team fills them in after development is done.
 
 ## 1. Where we stand
 
+Status as of 2026-12-05: everything below is merged into `final1/models-abc` and `main` (fast-forward), and
+CI passes on both. Both branches are protected (PR, 1 approval, CI check).
+
 | Part | Owner | State | Where |
 |---|---|---|---|
 | Marketplace, ingest, policy, attestation, UI | Muhammad (integration) | works since Mid-1; 71 of 71 Node tests pass | `main` + `final1/models-abc` |
 | AST taint analyzer | Mustafa | works, pinned | `ast_taint_analyzer/` |
 | Model A v1.3 (tool descriptions) | Talha | **done and locked**. Model card, test cases, parity check | `final1/models-abc` |
 | Model B v8.2 (source code) | Talha | **done and released**. v8.3 tried and documented as not released | `final1/models-abc` |
-| Model C (REVIEW triage, advisory only) | Mustafa | **not pushed yet** | `final1/model-c` (only the brief so far) |
-| Hand-written Model A test set | Muhammad | **not pushed yet** (template only) | `final1/handwritten-a` |
-| Integration of C, policy rules, final checks | Muhammad | not started (brief ready) | branch to come: `final1/integration` |
-| CI/CD | Muhammad | **missing. No workflow in the repo** | to add: `.github/workflows/ci.yml` |
+| Model C (REVIEW triage, advisory only) | Mustafa | **merged (PR #6)**. Released for tool poisoning only; code threats return "uncertain" | `model_c_service/`, `training/model_c/` |
+| Model A 80-item test set | Muhammad | **merged and scored**. Written by a Claude subagent, not by hand (commit `636ba81`). Results: Model A card, `TEST_CASES.md` A-E13 | `eval/model_a_ood_handwritten.jsonl` |
+| Integration of C, policy rules, final checks | Muhammad | **merged (PR #3, #4)**; full end-to-end check passed 2026-12-05 | `TEST_CASES.md` §1 |
+| CI/CD | Muhammad | **done**: Node tests + AST analyzer pytest on every PR and push | `.github/workflows/ci.yml` |
 
 **Branches:**
 - `final1/models-abc` holds everything from `feat/model-a`, `feat/model-b-v8`, `feat/ast-taint-analyzer`,
@@ -158,7 +161,8 @@ Backup: a recorded video of the same script, kept on two devices and online. `[l
 
 All of this backs Model A's PMA data.
 
-**Still to add,** so every method in the report cites a source (Talha, Model A/B; Mustafa, Model C):
+**Added 2026-12-05** for Models A and B (local copies and the mapping in `documents/research_papers/README.md`).
+Model C's papers are still to add (Mustafa):
 
 | Paper | Backs |
 |---|---|
