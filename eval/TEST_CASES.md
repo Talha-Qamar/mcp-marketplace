@@ -65,7 +65,7 @@ Model A v1.3 (`model_a_v13.zip` from Talha, SHA-256 `0c5c21b5…8c73` matches; `
 | AST analyzer | `python3 -m pytest` | **341 pass** |
 | Conformance | `npm run conformance -- --url …` for :8701, :8703, :8704 (stub), :8765 | **all 4 pass** |
 | Adversarial | `npm run eval:adversarial` | **32 of 32 as expected, 0 known gaps, 0 regressions** |
-| Real servers | `node scripts/verify_real_demo.js` | **17 of 17 verdicts agree with their GitHub Advisory label** (9 vulnerable → FAIL, 4 vulnerable → REVIEW, 4 benign/patched → PASS); measurements saved in `src/mcpsecure/real_demo.json` under policy-v8 |
+| Real servers | `node scripts/verify_real_demo.js` | **17 of 17 verdicts agree with their GitHub Advisory label** (8 vulnerable → FAIL, 4 vulnerable → REVIEW, 5 → PASS: 1 patched + 4 with no advisory); measurements saved in `src/mcpsecure/real_demo.json` under policy-v8 |
 | Browser (E2E) | `npm run test:e2e` (installed Google Chrome) | first run 13 pass, 2 fail, 2 skipped; after I-32: **15 pass, 2 skipped** (live testbed) |
 | B-P6 with Model A | marketplace started (AST, Model A, Model B launched by it), then killed with SIGKILL | **all three analyzers stopped within 1 s**; :8703 refuses connections. The original B-P6 failure does not recur |
 | Leftover processes | `lsof -iTCP:8701,8703,8704,8765` after each suite | none |
