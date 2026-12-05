@@ -2,7 +2,7 @@
 
 Every value is copied from the source named next to it; nothing is computed here.
 Run:  python fyp/diagrams/make_charts.py      (needs matplotlib; tested with 3.10)
-Writes fyp/diagrams/png/fig4*.png at 300 dpi, sized for a 6.3 in text column.
+Writes fyp/diagrams/png/fig4*.png at 300 dpi, sized for the 5.27 in text column of the Handbook §8 margins.
 """
 from pathlib import Path
 
@@ -33,7 +33,7 @@ plt.rcParams.update({
 def hbar(name, labels, values, xmax, xlabel, fmt, colors=None, ref=None, note=None):
     """Horizontal bars, top-to-bottom in the given order, value printed at each bar end."""
     n = len(labels)
-    fig, ax = plt.subplots(figsize=(6.3, 0.42 * n + 0.75))
+    fig, ax = plt.subplots(figsize=(5.27, 0.42 * n + 0.75))
     y = list(range(n))[::-1]
     colors = colors or [BAR] * n
     ax.barh(y, values, height=0.62, color=colors, zorder=2)
