@@ -5,7 +5,8 @@ const { policyVersion } = require('../../src/mcpsecure/ruleset.json');
 // The E2E server seeds the bundled fixtures (MCS_SEED_FIXTURES=1, no network).
 for (const [slug, verdict, analyzerText] of [
   ['weather-tools', 'PASS', 'AST taint analyzer'],
-  ['db-helper', 'PASS', 'Model B'],
+  // db-helper's description is preference manipulation: Model A holds it at REVIEW (policy-v8); without Model A it PASSes
+  ['db-helper', process.env.MCS_ENABLE_MODEL_A === '0' ? 'PASS' : 'REVIEW', 'Model B'],
   ['docs-helper', 'REVIEW', 'AST taint analyzer'],
   ['shell-runner', 'FAIL', 'AST taint analyzer'],
 ]) {
