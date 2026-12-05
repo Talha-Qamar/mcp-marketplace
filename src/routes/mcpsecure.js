@@ -192,6 +192,26 @@ router.get('/scan/stream', async (req, res) => {
   };
 
   try {
+    // A labelled real server (real_demo.json) by key: scanned exactly as
+    // scripts/verify_real_demo.js does, as a preview with no marketplace listing.
+    if (req.query.realDemo) {
+      const entry = require('../mcpsecure/ground_truth').servers().find(s => s.key === req.query.realDemo);
+      if (!entry) {
+        await send('error', { error: 'Unknown real server' });
+        return res.end();
+      }
+      const request = {
+        serverId: `real-demo:${entry.key}`,
+        source: { kind: 'git', repo_url: entry.url, ref: entry.ref },
+        listing: { name: entry.name },
+        declaredTools: [],
+      };
+      await send('begin', { realDemo: entry.key, version: 1, toolCount: 0 });
+      const result = await service.runFullPipeline(request, 1, true, async (event) => { await send('stage', event); });
+      await send('result', { ...result, version: 1, preview: true });
+      return;
+    }
+
     if (!serverSlug) {
       await send('error', { error: 'serverSlug is required' });
       return res.end();

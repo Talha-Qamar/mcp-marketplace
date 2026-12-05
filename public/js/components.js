@@ -224,6 +224,7 @@ const Components = {
             <a href="/publish.html"    class="nav-link ${isActive('publish')}">Publish</a>
 
             <div style="width:1px;height:16px;background:var(--border);margin:0 0.25rem;flex-shrink:0;"></div>
+            <a href="/scan.html"    class="nav-link nav-mcs-highlight ${isActive('scan')}">Scan</a>
             <a href="/verify.html"  class="nav-link nav-mcs-highlight ${isActive('verify')}">Verify MCP</a>
             <a href="/admin.html"   class="nav-link nav-mcs-highlight ${isActive('admin')}">Admin</a>
 
