@@ -1663,7 +1663,7 @@ let evidenceUid = 0;
  * Model A's key sentence, indicators and hidden-character normalisation, and
  * desc_capability's contradicted claim.
  */
-function renderTextEvidence(d) {
+function renderTextEvidence(d, slot) {
   if (!d) return '';
   const out = [];
   const ks = d.key_sentence && (typeof d.key_sentence === 'string' ? d.key_sentence : d.key_sentence.sentence);
@@ -1671,7 +1671,7 @@ function renderTextEvidence(d) {
   if (Array.isArray(d.indicators) && d.indicators.length) out.push(`<div>Indicators: ${d.indicators.map(i => `<code>${escapeHtml(i)}</code>`).join(' ')}</div>`);
   const norm = Array.isArray(d.normalisation) ? d.normalisation : (d.normalisation ? [d.normalisation] : []);
   if (norm.length) out.push(`<div>Normalised before scoring: ${norm.map(n => escapeHtml(typeof n === 'string' ? n : JSON.stringify(n))).join('; ')}</div>`);
-  if (d.calibrated && typeof d.calibrated === 'object') out.push(`<div>Model A scores: ${Object.entries(d.calibrated).map(([k, v]) => `${escapeHtml(k)} ${Number(v).toFixed(2)}`).join(' · ')}</div>`);
+  if (d.calibrated && typeof d.calibrated === 'object') out.push(`<div>${slot === 'model_b' ? 'Model B class scores' : slot === 'model_a' ? 'Model A scores' : 'Model scores'}: ${Object.entries(d.calibrated).map(([k, v]) => `${escapeHtml(k)} ${Number(v).toFixed(2)}`).join(' · ')}</div>`);
   if (d.kind === 'claim_contradicted') out.push(`<div>Claim: <q>${escapeHtml(d.claim_text)}</q> · handler: ${escapeHtml(String(d.capability || '').replace(/_/g, ' '))}</div>`);
   return out.length ? `<div class="mcs-text-evidence" style="font-size:0.78rem;color:var(--text-2);margin-top:0.3rem;line-height:1.5;">${out.join('')}</div>` : '';
 }
@@ -1715,7 +1715,7 @@ function renderVerdictEvidence(scanRecord) {
       ${lines ? `<pre class="mcs-evidence-code">${lines}</pre>` : ''}
       ${path ? `<div style="font-size:0.78rem;color:var(--text-3);">Taint path: <code>${escapeHtml(path)}</code></div>` : ''}
       ${f.summary && !path ? `<div style="font-size:0.78rem;color:var(--text-3);">${escapeHtml(f.summary)}</div>` : ''}
-      ${renderTextEvidence(d)}
+      ${renderTextEvidence(d, e.slot)}
     </div>`;
   }).join('');
   const left = `${rules ? `<ul class="mcs-evidence-rules">${rules}</ul>` : ''}

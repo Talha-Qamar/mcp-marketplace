@@ -117,6 +117,13 @@
             document.getElementById('st-anchors').textContent = s.anchors   ?? '—';
         } catch(_) {}
     }
+    // A scan record names its subject by repository (and sub-folder for monorepos), not by listing name.
+    function scanLabel(s) {
+        const sub = s.subject || {};
+        if (!sub.repo_url) return s.snapshot?.name || s.serverId;
+        const repo = sub.repo_url.replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '');
+        return `${repo}${sub.subdir ? '/' + sub.subdir.replace(/^src\//, '') : ''}${sub.ref ? ' @ ' + (/^[0-9a-f]{40}$/.test(sub.ref) ? sub.ref.slice(0, 7) : sub.ref) : ''}`;
+    }
     async function loadMyServers() {
         const el = document.getElementById('my-servers-list');
         try {
@@ -133,10 +140,10 @@
             el.innerHTML = `<div class="card" style="padding:0;"><div class="mcs-log-table-wrap"><table class="mcs-table">
                 <thead><tr><th>Server</th><th>Verdict</th><th>Score</th><th>Fingerprint</th><th>Version</th><th>Scanned</th><th>Actions</th></tr></thead>
                 <tbody>${rows.map(s => `<tr>
-                  <td><strong>${escapeHtml(s.snapshot?.name || s.serverId)}</strong><br>
+                  <td><strong>${escapeHtml(scanLabel(s))}</strong><br>
                       <span style="font-size:0.72rem;color:var(--text-3);font-family:var(--font-mono);">${s.serverId.slice(0,22)}…</span></td>
                   <td>${verdictBadge(s.verdict)}</td>
-                  <td style="font-family:var(--font-mono);font-size:0.8rem;">${((s.policyResult?.finalScore??0)*100).toFixed(0)}%</td>
+                  <td style="font-family:var(--font-mono);font-size:0.8rem;">${((s.policy?.max_effective_score ?? s.policyResult?.finalScore ?? 0)*100).toFixed(0)}%</td>
                   <td>${s.snapshot?.contentFingerprint ? `<code class="mcs-hash-short" title="${s.snapshot.contentFingerprint}">${s.snapshot.contentFingerprint.slice(0,16)}…</code>` : `<span style="color:var(--text-3);font-size:0.75rem;font-style:italic;">Withheld</span>`}</td>
                   <td style="font-family:var(--font-mono);font-size:0.8rem;">v${s.version}</td>
                   <td style="font-size:0.78rem;color:var(--text-3);">${new Date(s.createdAt).toLocaleDateString()}</td>
