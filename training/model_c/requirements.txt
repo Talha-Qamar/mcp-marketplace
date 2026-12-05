@@ -1,0 +1,47 @@
+# Model C -- training and evaluation dependencies.
+#
+# Separate from model_c_service/requirements.txt on purpose. That file is what you need to *serve*
+# the released model; this one is what you need to rebuild the dataset, retrain, and regenerate
+# every number in RESULTS_model_c_v1.md.
+#
+# Versions as the released run measured them (model_c_v1/run_env.json):
+#   transformers 5.20.2 | torch 2.15.0+cu132 | RTX 3080 10 GB under WSL, 2026-12-05
+#
+# NB the run_env above is the real one. The header of model_c_service/requirements.txt still
+# records the Kaggle T4 image the brief originally specified (torch 2.11.0+cu130); training moved to
+# local hardware, and that deviation is disclosed in RESULTS_model_c_v1.md sections 1 and 7.
+
+# transformers is pinned EXACTLY, not loosely. parity_check.py requires local CPU scores to match
+# the training-run scores within 1e-3, and a tokenizer or modelling change across a major version is
+# more than enough to break that -- at which point the artifact cannot be released at all. Re-measure
+# and move this pin together with the training kernel, never on its own.
+#
+# This is deliberately NOT Model A's pin (transformers==4.57.1). A is DeBERTa-v3, which breaks on
+# 5.x; C is ModernBERT, which needs >= 4.48. The two have separate venvs so both pins can hold.
+transformers==5.20.2
+
+# torch is left loose: it is not part of the parity contract, because the fixture compares
+# calibrated probabilities and not kernels. Install the build that matches your CUDA (or the CPU
+# build -- training needs a GPU, but every evaluation script below runs on CPU).
+torch>=2.2
+
+tokenizers>=0.21
+safetensors>=0.4
+huggingface_hub>=0.26
+
+# train_c.py (threshold search, calibration, ECE) and overlap.py (the four-key overlap check).
+numpy>=1.26
+
+# harvest_text.py only, for reading the parquet shards of the public tool-description sources.
+# Not needed to retrain from an already-built dataset, nor to regenerate any evaluation number.
+pyarrow>=15.0
+
+# --- not required ---
+# No scikit-learn: PR-AUC, ROC-AUC, recall-at-FPR, temperature scaling and ECE are implemented in
+# train_c.py directly, so the metric definitions live in the repository and are unit-tested
+# (training/model_c/tests/test_train_c.py) rather than depending on a library's conventions.
+# metrics_table.py imports train_c.ece for exactly that reason -- so the table and the run cannot
+# disagree about what ECE means.
+#
+# No API client of any kind. Nothing in Model C calls a hosted model, during training or at serving
+# time, and no LLM-generated data is used.

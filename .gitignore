@@ -68,3 +68,8 @@ training/model_c/.cache/
 training/model_c/raw/
 training/model_c/data/*.jsonl
 training/model_c/.kaggle_upload/
+
+# Third-party publications: the reference table in documents/research_papers/README.md is tracked,
+# the PDFs are not. They are not ours to redistribute and the repository does not need them.
+documents/research_papers/*
+!documents/research_papers/README.md
