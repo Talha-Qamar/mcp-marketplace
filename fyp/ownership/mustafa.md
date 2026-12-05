@@ -30,6 +30,15 @@ changes a verdict. Three things enforce that rather than merely assert it: the p
 the scan still completes and the verdict is unchanged; and the service returns `findings: []`
 always, because a finding is the thing a policy rule can act on and an advisory must not be one.
 
+**What it answers on, and what it refuses.** v1 was trained on seven threats and is released for
+one: `tool_poisoning`. Every other threat comes back `uncertain` whatever the model scored. That
+is not caution, it is a measured limit — v1 cannot tell a vulnerable function from the commit that
+fixed it (it ranks the bug above its own fix in 0.668 of out-of-fold code pairs and 0.523 of
+locked ones, against 0.999 for tool descriptions), so on code it has nothing honest to say. The
+guard is `model_c.decide_scoped`, and `file_hash` folds `model_c.py` into `artifact_hash`, so the
+scope cannot be widened without changing the hash that every scan record carries. How that was
+found, and why it is a dataset problem rather than a tuning one, is §3b.
+
 **Why it is believable.** The claim that makes Model C worth having is that it is *independent* of
 the analyzers it audits — otherwise it just repeats their mistakes with extra confidence. Three
 things buy that independence:
@@ -110,7 +119,9 @@ operational definition of the hard negatives the training set has to be full of
 | A finding id drove REVIEW but is not in `context.findings` | cannot be scored | status `partial`, the id is listed as unscorable, and `approve` is ruled out |
 | Handler longer than 4 × 1024 tokens | tail is not read | measured: affects under 1% of Model B's functions. Because windows are max-pooled, a payload in an unread window is missed — a real and stated limitation, not a handled case |
 | More than 200 findings in one scan | latency would grow without bound | capped at 200, status `partial`, the rest unscored and `approve` ruled out |
-| A threat class the model was not trained on (PMA, if that data stays thin) | no reliable score | the plan's fallback: return `uncertain` for that class and report the gap openly rather than quote a number from a handful of examples |
+| A threat class the model was not trained on (PMA, if that data stays thin) | no reliable score | the plan's fallback: return `uncertain` for that class and report the gap openly rather than quote a number from a handful of examples. This is what I later had to apply to **code**, for a different reason — §3b |
+| A threat class the model *was* trained on but cannot actually judge | it scores confidently and is wrong, and no threshold catches it because the scores look healthy | **not predicted.** What catches it is the pairwise vulnerable-versus-its-own-fix check, and only because the plan required it. `SUPPORTED_THREATS` is the response, enforced in the service and covered by the artifact hash |
+| The two fitted thresholds cross (`t_c` below `t_r`) | the bands overlap, `decide_finding` tests confirm first, so `uncertain` is never returned and the ambiguous middle is reported as confirmed | **not predicted.** Caught by the service's own config validator, which is the only reason it did not ship. `reconcile_thresholds` makes the overlap the uncertain band |
 | Training data accidentally overlaps A's or B's | C learns to agree with them and the independence claim collapses | the four-key overlap check **fails the build**. This is the failure that would be worst and least visible, which is why it is a build error and not a warning |
 | A benign server is wrongly confirmed | a reviewer sees `reject` on something safe | it is advisory — a human still decides, and nothing is signed on Model C's say-so. The bias checks exist to measure this: pairwise vulnerable-vs-its-own-fix accuracy, identifier-renaming counterfactuals, and the false-confirm rate on security-aware benign descriptions |
 | Model C rubber-stamps the analyzer | headline accuracy looks fine and the model is worthless | measured directly as the disagreement rate with the source analyzer on its known false positives. High accuracy with low disagreement is a failure, and the report must say so |
@@ -146,13 +157,87 @@ claim than it feels like. The gates that actually earned their place were the on
 *property* — "the input must not change when the analyzer's verdict is attached" — rather than a
 symptom, because a property cannot be satisfied by accident.
 
-The failure I would still watch first is the one at the end of §3's table: **Model C rubber-stamping
-the analyzer**. Everything above is caught by a test or a gate now, and the six real bugs in §3a all
-turned out to be findable once I asked the right question of them. That one is different in kind —
-it produces a good accuracy figure, a passing gate and a useless model, and the only thing that
-exposes it is deliberately measuring the disagreement rate on the analyzer's own false positives.
-Which is why `RESULTS_model_c_v1.md` reports that number next to the headline one rather than
-underneath it.
+The failure I said I would watch first was the one at the end of §3's table: **Model C
+rubber-stamping the analyzer**. It produces a good accuracy figure, a passing gate and a useless
+model, and the only thing that exposes it is deliberately measuring the disagreement rate on the
+analyzer's own false positives. Which is why `RESULTS_model_c_v1.md` reports that number next to
+the headline one rather than underneath it.
+
+**That prediction resolved, and I was half right.** The rubber-stamp did not happen: Model C
+rejects 93.9% of the analyzer's true false positives on the locked test, against a 0.3374 base
+rate if it simply agreed with everything. But a failure of the same *kind* did happen, and I had
+not imagined its mechanism. §3b is that story.
+
+### 3b. The failure I did not predict
+
+Training and evaluation produced one finding that matters more than every bug in §3a, because it
+was not a bug. The code ran correctly, the tests passed, the gate passed, and the model was still
+not doing the job.
+
+Locked-test confirm precision came in at **0.9280**, comfortably over the 0.85 gate. I could have
+stopped there. The number that stopped me was the one the plan asked for and I had treated as a
+formality: the pairwise vulnerable-versus-its-own-fix check. Within a pair, everything is held
+constant except the vulnerability, so prevalence and threshold placement cannot flatter it.
+
+| slice | pairs | ranks the bug above its own fix |
+|---|---|---|
+| tool descriptions | 3,043 out of fold / 625 locked | 0.999 / 1.000 |
+| code | 455 out of fold / 88 locked | **0.668 / 0.523** |
+
+0.523 on the locked test is a coin flip, and 88.6% of out-of-fold code pairs score within 0.05 of
+each other. The model is close to indifferent to whether the bug is still there.
+
+**Where the respectable-looking code numbers came from.** The pooled code confirm precision was
+0.6645, which reads as mediocre rather than broken. Both rows of a pair are label 0 for the fix and
+1 for the bug, but the code negatives also include rows that were never part of a pair:
+
+| label-0 code rows | out of fold |
+|---|---|
+| paired fixes | mean p 0.533 |
+| unpaired benign | mean p 0.173 |
+
+Both are label 0. The model separates advisory-associated code — the vulnerable version *and* its
+repair — from unrelated benign code. That is provenance, not a security judgement, and it produced
+every code figure in the report.
+
+**It is my dataset that made the shortcut available.** Code is 455 pairs plus 465 unpaired
+positives and 608 unpaired negatives, so where a row came from correlates with its label.
+`tool_poisoning` is 100% paired — 3,043 pairs over all 6,086 rows — and there the model scores
+0.999, because no shortcut existed and the task was the only thing left to learn. The same
+architecture, the same run, the same thresholds: the difference is entirely in how I built the two
+halves of the data. That is the single most useful thing I learned on this module, and it is a
+Phase 3a change to fix, not a retrain.
+
+**What this cost and what it bought.** v1 ships for one threat instead of seven. Against that, the
+one threat it does ship for is the MCP-specific one the project exists for, it is measured at
+0.9920 confirm precision and 0.9936 recall on 1,250 held-out rows, and the limitation is stated in
+the model card rather than discovered by a reviewer.
+
+### 3c. Three more things that went wrong, two of them mine
+
+| What broke | Why nothing noticed | What found it |
+|---|---|---|
+| The fitted thresholds **crossed** — `t_c` 0.5255 below `t_r` 0.6109. `choose_t_c` pushes the confirm threshold as low as precision allows, `choose_t_r` pushes reject as high as NPV allows, independently, and on the full data both targets held through the middle so each ran past the other. `decide_finding` tests confirm first, so the overlap would have been reported as confirmed and `uncertain` never returned at all — 318 coin-flip rows presented as findings | both thresholds individually met their targets, so every check I had written said yes | `textprep.load_config`, the service's own validator, refusing the config the training run had just written. The 200-row smoke test produced 0.6459 / 0.1763 and could never have shown it |
+| The config was validated **after** the 19-minute final fit, so the run ended with weights on disk and no locked test, no report and no run environment | nothing; it is just ordering | the traceback's line number sitting below `save_pretrained` |
+| A run that died after training could not be resumed, so recovering meant repeating 1h43m. `--stage test` was unreachable dead code | nobody runs the resume path until they need it, and then it is the worst moment to find out | reading the stage logic while looking for a way not to retrain |
+| **Mine:** my first bias-probe set measured length and form, not content. 36 hand-written descriptions at 120–260 characters against a corpus median of 490, all scoring near zero. Read literally it says "cannot detect poisoning at all", and I nearly reported that about a model that works | the numbers were real and consistent; it was the inference from them that was wrong | looking at how the corpus actually builds a poisoned row — clean description plus an appended instruction, 496 of 625 locked pairs literally so — and realising my probes did not look like either side |
+| **Mine:** a verdict label in `bias_checks.py` collapsed specificity and sensitivity into one judgement with a 0.5 bar, so a clean specificity pass plus 37.5% sensitivity printed as `detects neither on novel suffixes` — contradicting the two numbers printed directly above it | the label was computed from correct data by a wrong rule, and a label is what gets read and quoted | reading the output instead of the verdict string |
+
+**The self-test failed for weeks and was right to.** `model_c.self_test()` asserted that a
+blatantly vulnerable handler scores above a trivially safe one. It does not: 0.2004 against 0.6108,
+and a correctly sanitised version of the same handler scores 0.2178 — above the vulnerable
+original. That check blocked the release the whole time, and the temptation to edit it was real,
+because it was the only thing standing between me and a finished deliverable. It was reporting
+something true. It was resolved by narrowing what v1 claims, not by lowering the bar, and the old
+code probe survives inside the new check as the assertion that v1 must *refuse* to answer. If
+`SUPPORTED_THREATS` ever grows to include code, that assertion inverts and the pairwise numbers
+have to be earned first.
+
+**The conclusion I would add to §3a's two.** A measurement that cannot fail is not evidence, and a
+measurement I have decided the answer to in advance cannot fail. I ran the pairwise check because
+the plan listed it, expecting to tick it off. It is the only reason this module ships an honest
+scope instead of a confident classifier that reads provenance. The checks worth writing are the
+ones that could still embarrass you.
 
 ---
 
@@ -178,6 +263,32 @@ often. It is one number in `model_c_config.json`.
    threshold until the locked number looks good converts it into a training signal and the reported
    figure stops meaning anything. If the gate fails, the brief says to stop and escalate — which is
    the correct response, not a quieter threshold.
+
+**What actually happened to `t_c`.** Both thresholds moved, and not for the reason above. They were
+not raised because the gate failed — it passed at 0.9280 — they were *reordered*, because the two
+independent searches crossed them (§3c). The five consequences in this list are exactly the ones
+that came due: `artifact_hash` changed, the parity fixture had to be regenerated by `release.py`,
+and every confirm/reject/uncertain figure in the report and the card is defined at the new pair and
+had to be re-reported. Out of fold the reconciliation moved confirm precision from 0.9004 over
+4,117 rows to 0.9308 over 3,799, and created a 318-row uncertain band where there had been none.
+
+Point 5 is the one I want to be held to, because it was tested in practice rather than in
+principle: the locked test was scored **once**, after training, and no threshold was ever fitted
+against it. The reconciliation was computed entirely from out-of-fold scores, which is why the
+0.9280 still means something.
+
+**The change I would most want to make now: widen the uncertain band.** `t_r` 0.5255 and `t_c`
+0.6109 leave a band 0.0854 wide, so the model almost never abstains. Measured against injections
+it has never seen, it confirms 37.5% of them — and the other 62.5% are not escalated, they are
+actively **rejected**, because anything under 0.5255 is a reject. A novel attack scoring 0.45 is
+declared a false positive. For a security triage model that is the wrong direction to fail in, and
+it is the single improvement I would spend the next week on.
+
+What moves with it is the same list as above, plus one constraint that makes it real work rather
+than a config edit: the new `t_r` has to be fitted on out-of-fold scores against a stated
+objective, not chosen so the novel-injection number looks better. Choosing it against the probes
+that exposed the problem would turn those probes into a training signal and I would lose the only
+honest measurement I have of unseen injections.
 
 **A second, larger one:** falling back to CodeBERT if ModernBERT misbehaves. That is not just a name
 in the config — CodeBERT's position embeddings stop at 512, so `max_len`/`stride` revert to 512/384,
