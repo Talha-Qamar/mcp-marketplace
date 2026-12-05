@@ -632,6 +632,80 @@ def check_no_leak(rows, stats):
     return offenders
 
 
+PROVENANCE_LIFT_MAX = 0.05
+PAIR_COVERAGE_MIN = 0.90
+
+
+def _majority_rule_accuracy(rows, key):
+    """Accuracy of the best `this key's value -> its majority label` lookup. 1.0 means the key on
+    its own is a perfect oracle for the label."""
+    by = defaultdict(Counter)
+    for r in rows:
+        by[r.get(key)][r["label"]] += 1
+    return sum(c.most_common(1)[0][1] for c in by.values()) / len(rows)
+
+
+def check_provenance_leak(rows, stats):
+    """Fail the build when a row's **repository** predicts its label, which is the shortcut that
+    cost v1 its code scope.
+
+    What v1 learned instead of the task: `ghsa_pre_fix` code is 100% label 1 and `mcp_benign` code
+    is 100% label 0, and those are disjoint repository populations -- different projects, domains
+    and coding styles. So "which repo family is this" answered the label on 90% of code rows without
+    reading the code, and the model took that offer. Pairwise vulnerable-vs-its-own-fix came out at
+    0.523 on the locked test, a coin flip, while the pooled code precision read 0.6645.
+    RESULTS_model_c_v1.md sections 4.1 and 6 have the full account.
+
+    **This deliberately measures `group`, not `source`, and that is the whole design.** Measured on
+    the v1 folds, `source` predicts the label with accuracy **1.000 in every slice, text included**
+    -- `mcp_description_clean` and `mcp_description_poisoned` encode the label in the name. A
+    source-based gate would therefore have condemned the half of the dataset that works. The model
+    never sees the source; it sees content, and content travels with the repository:
+
+        slice   prior   source   group   lift    paired
+        text    0.500   1.000    0.500   0.000   1.000     <- no shortcut available
+        code    0.536   1.000    0.755   0.219   0.546     <- the shortcut v1 took
+
+    Two measures, because they fail for different reasons and a dataset can break either way.
+    `lift` catches disjoint populations that line up with the label. `paired` catches positives
+    whose own fix is missing, which is what lets a model score them from provenance and never be
+    penalised for failing to compare: 465 of v1's 920 code positives had no partner.
+
+    **Per threat, never pooled.** Pooled over everything the lift is 0.054 against a 0.05 bar and
+    the coverage 0.888 against 0.90 -- it would have scraped past on a technicality, because the
+    6,086 clean text rows dilute 1,983 code rows. That is the same mixing that let a 0.9280 headline
+    conceal a coin flip, so this gate must not repeat it.
+    """
+    offenders = []
+    report = {}
+    for threat in sorted({r["threat"] for r in rows}):
+        rs = [r for r in rows if r["threat"] == threat]
+        labels = Counter(r["label"] for r in rs)
+        prior = labels.most_common(1)[0][1] / len(rs)
+        group_acc = _majority_rule_accuracy(rs, "group")
+        lift = group_acc - prior
+
+        both = defaultdict(set)
+        for r in rs:
+            if r.get("pair_id"):
+                both[(r.get("fold"), r["pair_id"])].add(r["label"])
+        paired = sum(1 for r in rs if r.get("pair_id")
+                     and len(both[(r.get("fold"), r["pair_id"])]) == 2) / len(rs)
+
+        report[threat] = {"n": len(rs), "prior": round(prior, 4),
+                          "group_predicts_label": round(group_acc, 4),
+                          "provenance_lift": round(lift, 4),
+                          "pair_coverage": round(paired, 4)}
+        if lift > PROVENANCE_LIFT_MAX:
+            offenders.append((threat, "repository predicts the label %.3f above the %.3f prior "
+                                      "(bar %.2f)" % (lift, prior, PROVENANCE_LIFT_MAX)))
+        if paired < PAIR_COVERAGE_MIN:
+            offenders.append((threat, "only %.1f%% of rows have their pair in the same fold "
+                                      "(bar %.0f%%)" % (paired * 100, PAIR_COVERAGE_MIN * 100)))
+    stats["provenance_check_threats"] = len(report)
+    return offenders, report
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -666,6 +740,11 @@ def main():
     ap.add_argument("--allow-sparse-classes", action="store_true",
                     help="build anyway when a threat class is missing from a fold; the gap is "
                          "recorded in MANIFEST.json and must be stated in the report")
+    ap.add_argument("--allow-provenance-leak", action="store_true",
+                    help="build anyway when a threat's repository predicts its label, or when its "
+                         "positives lack their own fix in the same fold. Needed to reproduce v1's "
+                         "dataset, which fails this on all six code threats. Recorded in "
+                         "MANIFEST.json; the affected threats are not releasable")
     args = ap.parse_args()
 
     rng = random.Random(SEED)
@@ -790,10 +869,37 @@ def main():
     before = summarise(rows)
     rows = balance(rows, rng, stats)
 
+    # ---- gate 3: provenance leakage. Runs here because it needs the final, balanced, folded rows:
+    # pair coverage is a property of what actually survived into a fold, not of the harvest.
+    leak_offenders, provenance = check_provenance_leak(rows, stats)
+    print("\nprovenance check (per threat; `lift` is how far the repository alone beats the prior):")
+    print("  %-24s %6s %7s %7s %8s" % ("threat", "n", "prior", "lift", "paired"))
+    for threat, m in sorted(provenance.items()):
+        flag = "  <-- FAILS" if (m["provenance_lift"] > PROVENANCE_LIFT_MAX
+                                 or m["pair_coverage"] < PAIR_COVERAGE_MIN) else ""
+        print("  %-24s %6d %7.3f %7.3f %8.3f%s"
+              % (threat, m["n"], m["prior"], m["provenance_lift"], m["pair_coverage"], flag))
+    if leak_offenders:
+        print(f"\n{len(leak_offenders)} provenance problem(s):", file=sys.stderr)
+        for threat, why in leak_offenders:
+            print(f"  {threat:24} {why}", file=sys.stderr)
+        if not args.allow_provenance_leak:
+            sys.exit("\nBuild stopped: a row's repository must not predict its label, and a "
+                     "positive must have its own fix in the same fold. This is the defect that "
+                     "cost v1 its code scope -- see RESULTS_model_c_v1.md section 6 and the "
+                     "docstring of check_provenance_leak.\n\nRe-run with --allow-provenance-leak "
+                     "to rebuild v1's dataset as it was; the result is NOT releasable for the "
+                     "affected threats and the override is recorded in MANIFEST.json.")
+        print("\n--allow-provenance-leak: building anyway. The affected threats are NOT releasable.",
+              file=sys.stderr)
+
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"seed": SEED, "folds": N_FOLDS, "files": {}, "totals": summarise(rows),
                 "before_balance": before, "stats": dict(sorted(stats.items())),
+                "provenance": provenance,
+                "provenance_leak_allowed": bool(args.allow_provenance_leak),
+                "provenance_failing_threats": sorted({t for t, _ in leak_offenders}),
                 "missing_sources": missing,
                 "declared_sources_verified": bool(declared.get("verified")),
                 "hard_negatives_measured": not stats.get("unmeasured_negatives_used"),

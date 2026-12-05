@@ -510,5 +510,115 @@ class TestRowId(unittest.TestCase):
                             bcd.row_id("code", "sql_injection", "x"))
 
 
+class TestProvenanceLeak(unittest.TestCase):
+    """Gate 3. The shortcut that cost v1 its code scope, caught at build time.
+
+    The check measures whether a row's **repository** predicts its label, and whether a positive
+    has its own fix in the same fold. It deliberately does not measure `source`: on the v1 folds
+    `source` predicts the label with accuracy 1.000 in *every* slice including text, because
+    `mcp_description_clean` and `mcp_description_poisoned` say the label in the name. A
+    source-based gate would have condemned the half of the dataset that works.
+    """
+
+    @staticmethod
+    def _row(n, label, group, threat="command_injection", pair_id=None, fold=0):
+        return {"id": "r%d" % n, "label": label, "group": group, "threat": threat,
+                "pair_id": pair_id, "fold": fold}
+
+    def test_paired_rows_from_the_same_repo_pass(self):
+        """The shape text has: every repo contributes one of each label, every pair complete."""
+        rows = []
+        for i in range(60):
+            g = "owner:repo%d" % (i % 10)
+            rows.append(self._row(i * 2, 1, g, pair_id="p%d" % i))
+            rows.append(self._row(i * 2 + 1, 0, g, pair_id="p%d" % i))
+        off, rep = bcd.check_provenance_leak(rows, Counter())
+        self.assertEqual(off, [])
+        self.assertAlmostEqual(rep["command_injection"]["provenance_lift"], 0.0, places=3)
+        self.assertAlmostEqual(rep["command_injection"]["pair_coverage"], 1.0, places=3)
+
+    def test_disjoint_repo_populations_fail(self):
+        """The shape code has: advisory repos are all-positive, benign repos all-negative, so the
+        repository answers the label without the code being read."""
+        rows = ([self._row(i, 1, "advisory:repo%d" % (i % 5), pair_id="p%d" % i) for i in range(40)]
+                + [self._row(100 + i, 0, "mcp:server%d" % (i % 5)) for i in range(40)])
+        off, rep = bcd.check_provenance_leak(rows, Counter())
+        self.assertTrue(any("repository predicts the label" in why for _, why in off), off)
+        self.assertGreater(rep["command_injection"]["provenance_lift"], bcd.PROVENANCE_LIFT_MAX)
+
+    def test_unpaired_positives_fail_even_from_balanced_repos(self):
+        """Caught separately from the lift, because a dataset can break this way on its own: here
+        every repo is label-balanced, so the lift is 0, but no positive has its fix to compare
+        against -- which is what lets a model score it from provenance and never be penalised."""
+        rows = []
+        for i in range(40):
+            g = "owner:repo%d" % (i % 8)
+            rows.append(self._row(i * 2, 1, g, pair_id="a%d" % i))
+            rows.append(self._row(i * 2 + 1, 0, g, pair_id="b%d" % i))   # different pair ids
+        off, rep = bcd.check_provenance_leak(rows, Counter())
+        self.assertAlmostEqual(rep["command_injection"]["provenance_lift"], 0.0, places=3)
+        self.assertTrue(any("pair in the same fold" in why for _, why in off), off)
+
+    def test_a_pair_split_across_folds_does_not_count_as_paired(self):
+        """Both halves must be in the *same* fold. Split across the boundary, the model never sees
+        them together and the comparison the pair exists for never happens."""
+        rows = []
+        for i in range(40):
+            g = "owner:repo%d" % (i % 8)
+            rows.append(self._row(i * 2, 1, g, pair_id="p%d" % i, fold=0))
+            rows.append(self._row(i * 2 + 1, 0, g, pair_id="p%d" % i, fold=1))
+        off, rep = bcd.check_provenance_leak(rows, Counter())
+        self.assertAlmostEqual(rep["command_injection"]["pair_coverage"], 0.0, places=3)
+        self.assertTrue(any("pair in the same fold" in why for _, why in off), off)
+
+    def test_it_runs_per_threat_so_a_good_slice_cannot_mask_a_bad_one(self):
+        """The reason this is not pooled. On the real folds the pooled lift is 0.054 against a 0.05
+        bar -- 6,086 clean text rows almost hide 1,983 code rows, which is exactly the mixing that
+        let a 0.9280 headline conceal a coin flip."""
+        good = []
+        for i in range(200):
+            g = "ok:repo%d" % (i % 10)
+            good.append(self._row(i * 2, 1, g, threat="tool_poisoning", pair_id="t%d" % i))
+            good.append(self._row(i * 2 + 1, 0, g, threat="tool_poisoning", pair_id="t%d" % i))
+        bad = ([self._row(900 + i, 1, "advisory:r%d" % (i % 3), pair_id="c%d" % i) for i in range(20)]
+               + [self._row(950 + i, 0, "mcp:s%d" % (i % 3)) for i in range(20)])
+        off, rep = bcd.check_provenance_leak(good + bad, Counter())
+        failing = {t for t, _ in off}
+        self.assertIn("command_injection", failing)
+        self.assertNotIn("tool_poisoning", failing)
+
+    def test_the_v1_scope_is_exactly_what_this_gate_would_have_allowed(self):
+        """Not a synthetic case: run against v1's own folds the gate passes `tool_poisoning` and
+        fails all six code threats, which is the scope that was arrived at afterwards from the
+        pairwise numbers. Skipped when data/ is absent, since it is not in git."""
+        import json
+        data = Path(__file__).resolve().parents[1] / "data"
+        folds = [data / ("fold%d.jsonl" % i) for i in range(3)]
+        if not all(f.is_file() for f in folds):
+            self.skipTest("training/model_c/data is not in git; run the build first")
+        rows = [json.loads(line) for f in folds
+                for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
+        off, rep = bcd.check_provenance_leak(rows, Counter())
+        failing = {t for t, _ in off}
+        self.assertNotIn("tool_poisoning", failing)
+        self.assertEqual(rep["tool_poisoning"]["pair_coverage"], 1.0)
+        for threat in ("code_injection", "command_injection", "path_traversal", "ssrf"):
+            self.assertIn(threat, failing, threat)
+
+    def test_source_would_have_been_the_wrong_field(self):
+        """Pins the design decision. `source` names the label for text by construction, so a
+        source-based gate fails the working slice; `group` does not."""
+        rows = []
+        for i in range(60):
+            g = "owner:repo%d" % (i % 10)
+            rows.append({"id": "a%d" % i, "label": 1, "group": g, "threat": "tool_poisoning",
+                         "pair_id": "p%d" % i, "fold": 0, "source": "mcp_description_poisoned"})
+            rows.append({"id": "b%d" % i, "label": 0, "group": g, "threat": "tool_poisoning",
+                         "pair_id": "p%d" % i, "fold": 0, "source": "mcp_description_clean"})
+        self.assertEqual(bcd._majority_rule_accuracy(rows, "source"), 1.0)
+        self.assertAlmostEqual(bcd._majority_rule_accuracy(rows, "group"), 0.5, places=3)
+        self.assertEqual(bcd.check_provenance_leak(rows, Counter())[0], [])
+
+
 if __name__ == "__main__":
     unittest.main()

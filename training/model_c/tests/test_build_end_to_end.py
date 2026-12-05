@@ -72,15 +72,63 @@ class BuildCase(unittest.TestCase):
             for r in rows:
                 fh.write(json.dumps(r) + "\n")
 
-    def run_build(self, *extra):
+    def run_build(self, *extra, provenance_gate=False):
+        """`--allow-provenance-leak` is on by default here, and that is intentional.
+
+        These fixtures are a handful of hand-written rows built to exercise one gate each, so they
+        have disjoint repository populations and unpaired positives -- which is exactly what gate 3
+        stops. Every test below would fail on gate 3 before reaching the gate it is actually about.
+        Pass `provenance_gate=True` to leave the override off; `TestGates` has a case that does.
+        """
+        override = [] if provenance_gate else ["--allow-provenance-leak"]
         return subprocess.run(
             [sys.executable, "-P", str(SCRIPT), "--reference", str(self.ref),
              "--raw", str(self.raw), "--out", str(self.out),
-             "--exclusions", str(self.exclusions), *extra],
+             "--exclusions", str(self.exclusions), *override, *extra],
             capture_output=True, text=True, encoding="utf-8", cwd=str(HERE))
 
 
 class TestGates(BuildCase):
+    def _leaky_fixture(self):
+        """Advisory pairs from `adv*` repositories and hard negatives from unrelated `benc*` ones:
+        the repository predicts the label, which is the shortcut that cost v1 its code scope."""
+        self.write_exclusions(verified=True)
+        rows = []
+        for i in range(12):
+            pre = GOOD_FUNC.replace("report", f"report{i}")
+            post = FIXED_FUNC.replace("report", f"report{i}")
+            rows += pair(f"adv{i}/p{i}", f"GHSA-0000-0000-{i:04d}", f"{i:040x}", pre=pre, post=post)
+        self.write_pairs(rows)
+        with (self.raw / "mcp_benign_labelled.jsonl").open("w", encoding="utf-8") as fh:
+            for i in range(10):
+                fh.write(json.dumps({
+                    "repo": f"benc{i}/c{i}", "path": "src/tool.py", "language": "python",
+                    "licence": "MIT",
+                    "provenance_url": f"https://github.com/benc{i}/c{i}/blob/main/src/tool.py",
+                    "function": f"handler{i}", "threats": ["ssrf"], "label": 0,
+                    "taint_verdict": "not_reachable",
+                    "code": f"def handler{i}(url):\n    return requests.get(url, timeout={i + 5})\n",
+                }) + "\n")
+
+    def test_provenance_leakage_stops_the_build(self):
+        """Gate 3, end to end. The build must stop, say what is wrong, and name the override."""
+        self._leaky_fixture()
+        proc = self.run_build(provenance_gate=True)
+        out = proc.stdout + proc.stderr
+        self.assertNotEqual(proc.returncode, 0, out)
+        self.assertIn("provenance", out.lower())
+        self.assertIn("--allow-provenance-leak", out)
+
+    def test_the_provenance_override_is_recorded_in_the_manifest(self):
+        """An override nobody can see afterwards is indistinguishable from a build that passed."""
+        self._leaky_fixture()
+        proc = self.run_build()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = json.loads((self.out / "MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertTrue(manifest["provenance_leak_allowed"])
+        self.assertTrue(manifest["provenance_failing_threats"])
+        self.assertIn("provenance", manifest)
+
     def test_unverified_sources_stop_the_build(self):
         self.write_exclusions(verified=False)
         self.write_pairs(pair("a/one", "GHSA-1111-1111-1111", "1" * 40))

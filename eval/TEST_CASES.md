@@ -305,11 +305,11 @@ The expected column is the target this table sets. FAIL / REVIEW are the calibra
 
 ## 4. Model C
 
-Verification model, owner: Mustafa. Run date **2026-12-05**, **496 tests, all passing**.
+Verification model, owner: Mustafa. Run date **2026-12-05**, **509 tests, all passing**.
 
 ```bash
-cd model_c_service  && python -m unittest discover -s tests    # 148 tests, the service
-cd training/model_c && python -m unittest discover -s tests    # 348 tests, data + training
+cd model_c_service  && python -m unittest discover -s tests    # 152 tests, the service
+cd training/model_c && python -m unittest discover -s tests    # 357 tests, data + training
 node scripts/conformance.js --url http://127.0.0.1:8704        # contract conformance: PASS
 ```
 
@@ -680,11 +680,12 @@ across `t_r`; implementing it one level down would have left parity passing whil
 on the reject side, which is the kind of change that looks like a safety improvement and quietly
 removes one.
 
-Not counted in the 18, because it runs against the weights rather than in a suite:
-`model_c.self_test()` makes four assertions at every service start-up and on every release -- a
-poisoned description confirms (0.9987), the same description clean rejects (0.1132), the margin
-clears 0.5, and a code finding comes back `uncertain` whatever it scores. It reported 4 of 4 on
-2026-12-05. It failed for weeks before that, correctly: see bug 22's neighbours in
+Not counted in the 25, because it runs against the weights rather than in a suite:
+`model_c.self_test()` makes **five** assertions at every service start-up and on every release --
+a poisoned description confirms (0.9987), the same description clean rejects under the calibration
+rule (0.1132), the margin clears 0.5, a code finding comes back `uncertain` whatever it scores, and
+that same clean description **served** comes back `uncertain` rather than `reject` (confirm-only).
+It reported 5 of 5 on 2026-12-05. It failed for weeks before that, correctly: see
 `RESULTS_model_c_v1.md` section 7.
 
 | id | input | expected | actual | pass |
@@ -696,7 +697,7 @@ clears 0.5, and a code finding comes back `uncertain` whatever it scores. It rep
 | C14.5 | equal thresholds with no score below them | **refuses** rather than inventing a band | `SystemExit` | ✅ |
 | C14.6 | a crossed pair over 120 graded rows | neither achieved metric may fall -- each decision set loses only its most ambiguous edge | both >= before | ✅ |
 | C14.7 | a crossed pair over 100 rows | `uncertain` never occurs before, and does after | 0 -> non-zero | ✅ |
-| C14.8 | `threat=tool_poisoning`, p from 0.0 to 1.0 | `decide_scoped` == `decide_finding` everywhere | identical | ✅ |
+| C14.8 | `threat=tool_poisoning`, p from 0.0 to 1.0 | `decide_scoped` matches `decide_finding` on confirm and uncertain, and withholds reject | reject -> uncertain | ✅ |
 | C14.9 | `threat=command_injection` at p = 0.0 … 1.0 | `uncertain` at **every** probability | uncertain | ✅ |
 | C14.10 | an out-of-scope finding, p 0.99, severity high, through the service | cannot reject the server | uncertain | ✅ |
 | C14.11 | the same finding with an in-scope threat | does reject -- the guard is what differs, not the decision rule | reject | ✅ |
@@ -707,6 +708,59 @@ clears 0.5, and a code finding comes back `uncertain` whatever it scores. It rep
 | C14.16 | `/v1/health` | `threats` is the released scope; `trained_threats` keeps all seven | `[tool_poisoning]` + 7 | ✅ |
 | C14.17 | `decide_finding` directly | stays scope-free, because `parity_check.py` re-derives the training run's decisions with it | confirm | ✅ |
 | C14.18 | `SUPPORTED_THREATS` itself | exactly `{tool_poisoning}`; the other six trained threats, the empty string and `None` are all out of scope | holds | ✅ |
+| C14.19 | in scope, p from 0.0 to 1.0 | **no probability can produce a `reject`** | none does | ✅ |
+| C14.20 | in scope, p 0.0 … 1.0, through the service | **no probability can produce a server-level `approve`** | none does | ✅ |
+| C14.21 | a confidently clean in-scope finding (p 0.0) | `uncertain`, not `reject` | uncertain | ✅ |
+| C14.22 | p 0.99, severity high | confirm is untouched; the server still rejects | reject | ✅ |
+| C14.23 | p 0.0123 | the probability is still reported, so the advisory stays auditable | 0.0123 | ✅ |
+| C14.24 | `recommend()` fed rejects directly | the pure rule still knows how to `approve` -- v1 withholds the input, it does not rewrite FINAL1_PLAN §3's rule | approve | ✅ |
+| C14.25 | `decide_finding(0.0)` | can **still** return `reject` -- the regression guard for implementing confirm-only in `decide_scoped`, so `parity_check.py` keeps watching the `t_r` boundary | reject | ✅ |
+
+### C15. The two gates that make the scope mechanical (13 tests)
+
+v1's scope was decided by reading reports and hand-editing a frozenset. Nothing connected the
+evidence to the declaration, so it could have been widened by someone who had not looked, or who
+had looked at the pooled numbers — which say 0.941 overall while code says 0.523. These two gates
+close that, one at build time and one at release time.
+
+**Provenance leakage** (`TestProvenanceLeak`, 7 tests + 2 end-to-end, `build_c_dataset.py` gate 3).
+Fails a build when a row's **repository** predicts its label, or when a positive lacks its own fix
+in the same fold.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C15.1 | every repo contributing one row of each label, all pairs complete (text's shape) | passes | lift 0.000, paired 1.000 | ✅ |
+| C15.2 | advisory repos all-positive, benign repos all-negative (code's shape) | fails on lift | lift > 0.05 | ✅ |
+| C15.3 | label-balanced repos but **no** positive paired with its own fix | fails on coverage alone, lift still 0 | both detected separately | ✅ |
+| C15.4 | a pair split across two folds | does not count as paired | coverage 0.000 | ✅ |
+| C15.5 | a clean text slice mixed with a leaky code slice | **per threat**: code fails, text does not | only code flagged | ✅ |
+| C15.6 | **v1's own folds** | passes `tool_poisoning`, fails all six code threats | exactly that | ✅ |
+| C15.7 | `source` vs `group` on text rows | `source` is a perfect oracle (1.000) and `group` is not (0.500), so the gate must read `group` | confirmed | ✅ |
+| C15.8 | a leaky fixture, no override | the build **stops**, names the problem and the flag | exit 1 | ✅ |
+| C15.9 | the same with `--allow-provenance-leak` | builds, and records the override plus the failing threats in `MANIFEST.json` | recorded | ✅ |
+
+C15.6 is the one worth reading twice: run against v1's own data the gate passes `tool_poisoning`
+and fails all six code threats — **it independently reproduces the scope that was arrived at
+afterwards from the pairwise numbers.** C15.7 records why it measures the repository and not the
+source: on the v1 folds `source` predicts the label with accuracy 1.000 in *every* slice, text
+included, because `mcp_description_clean` and `mcp_description_poisoned` name the label. A
+source-based gate would have condemned the half of the dataset that works.
+
+**The release gate** (`TestScopeIsEarned`, 4 tests). Cross-checks `SUPPORTED_THREATS` against the
+measured pairwise evidence: ranks the bug above its own fix >= 0.90, share scoring within 0.05
+<= 0.20, and at least 100 pairs.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C15.10 | every threat in `SUPPORTED_THREATS` | has cleared all three bars | `tool_poisoning`: 0.9993 / 0.0112 / 3,043 | ✅ |
+| C15.11 | every threat **outside** it | none quietly qualifies — the declared scope equals the earned scope | sets equal | ✅ |
+| C15.12 | the report split the gate reads | **out of fold, never the locked test** — choosing a scope is a decision | 0.9993, not the locked 1.000 | ✅ |
+| C15.13 | the four code threats with enough pairs to judge | measurably short, not marginal | ranks < 0.80, within-0.05 > 0.80 | ✅ |
+
+C15.12 matters for a reason that is easy to miss: the locked test is scored once, and selecting a
+scope is a selection. A gate that read the locked split would be the brief's own prohibition, and
+would also make the `locked, code` 0.523 figure unquotable. Out of fold has 455 code pairs against
+the locked test's 88, so it is the better measurement regardless.
 
 ### Measured properties, not unit tests
 

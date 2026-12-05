@@ -629,5 +629,87 @@ class TestConfirmOnly(unittest.TestCase):
         self.assertEqual(model_c.decide_finding(0.0, 0.6109, 0.5255), "reject")
 
 
+class TestScopeIsEarned(unittest.TestCase):
+    """The release gate: `SUPPORTED_THREATS` must match the measured pairwise evidence.
+
+    Before this, `pairwise_check.py` wrote a report a human read and `SUPPORTED_THREATS` was a
+    hand-edited frozenset. Nothing connected them, so the scope could have been widened by someone
+    who had not looked -- or who had looked at the pooled numbers, which say 0.941 overall while
+    code says 0.523.
+
+    The three bars, and why each is needed:
+
+      ranks the bug above its own fix  >= 0.90   the task itself, held constant within a pair
+      share scoring within 0.05        <= 0.20   indifference. On v1's code this was 0.886: the
+                                                 model barely distinguishes the two halves at all,
+                                                 and that says so more directly than the accuracy,
+                                                 which could come out lucky
+      pairs                            >= 100    `sql_injection` has 11 out-of-fold pairs and one
+                                                 locked positive. Without this bar a slice could
+                                                 pass on noise
+
+    **Measured out of fold, never on the locked test.** The locked test is scored once, and
+    choosing a scope is a decision -- using it here would be exactly the thing the brief forbids,
+    and would also make the `locked, code` 0.523 figure unquotable. `out_of_fold` has 455 code
+    pairs against the locked test's 88, so it is the better measurement anyway.
+    """
+
+    RANKS_MIN = 0.90
+    WITHIN_MAX = 0.20
+    PAIRS_MIN = 100
+    REPORT = (Path(__file__).resolve().parents[2]
+              / "training" / "model_c" / "pairwise_report.json")
+
+    def setUp(self):
+        if not self.REPORT.is_file():
+            self.skipTest("pairwise_report.json not found; run training/model_c/pairwise_check.py")
+        self.by_threat = json.loads(self.REPORT.read_text(encoding="utf-8"))["out_of_fold"]["by_threat"]
+
+    def _passes(self, m):
+        return (m["ranks_vuln_above_fix"] >= self.RANKS_MIN
+                and m["share_within_0_05"] <= self.WITHIN_MAX
+                and m["pairs"] >= self.PAIRS_MIN)
+
+    def test_every_threat_in_scope_has_earned_it(self):
+        for threat in sorted(model_c.SUPPORTED_THREATS):
+            with self.subTest(threat=threat):
+                self.assertIn(threat, self.by_threat,
+                              "%s is in SUPPORTED_THREATS but has no pairwise measurement" % threat)
+                m = self.by_threat[threat]
+                self.assertGreaterEqual(m["ranks_vuln_above_fix"], self.RANKS_MIN)
+                self.assertLessEqual(m["share_within_0_05"], self.WITHIN_MAX)
+                self.assertGreaterEqual(m["pairs"], self.PAIRS_MIN)
+
+    def test_no_threat_outside_the_scope_quietly_qualifies(self):
+        """The other direction. If a threat clears all three bars it should either be in scope or
+        the reason it is not should be written down -- not left for a reader to notice."""
+        qualified = {t for t, m in self.by_threat.items() if self._passes(m)}
+        self.assertEqual(qualified, set(model_c.SUPPORTED_THREATS),
+                         "the measured evidence and the declared scope disagree; widen "
+                         "SUPPORTED_THREATS, or record in MODEL_CARD.md why a qualifying threat is "
+                         "still withheld")
+
+    def test_the_gate_does_not_read_the_locked_test(self):
+        """Pins where the numbers come from. The locked test is scored once and choosing a scope is
+        a decision, so this gate must be blind to it."""
+        full = json.loads(self.REPORT.read_text(encoding="utf-8"))
+        self.assertIn("locked_test_locked", full, "report shape changed; re-check this gate")
+        self.assertIsNot(self.by_threat, full["locked_test_locked"]["by_threat"])
+        # tool_poisoning is 1.000 on the locked test and 0.9993 out of fold: if the gate were
+        # silently reading the locked split this would not notice, so assert the actual value.
+        self.assertAlmostEqual(self.by_threat["tool_poisoning"]["ranks_vuln_above_fix"], 0.9993,
+                               places=4)
+
+    def test_the_code_threats_are_measurably_short_of_the_bar(self):
+        """Not a tautology: records *by how much*, so a future reader can see the gate is not set
+        just below whatever v1 happened to achieve."""
+        for threat in ("code_injection", "command_injection", "path_traversal", "ssrf"):
+            with self.subTest(threat=threat):
+                m = self.by_threat[threat]
+                self.assertFalse(self._passes(m))
+                self.assertLess(m["ranks_vuln_above_fix"], 0.80)
+                self.assertGreater(m["share_within_0_05"], 0.80)
+
+
 if __name__ == "__main__":
     unittest.main()
