@@ -146,8 +146,24 @@ longer set). Fixed and tested (`policy.test.js`, "a capped finding names the ana
 
 ### 1.6 Full check with every model
 
-Done on 2026-12-04 except the trained Model C: see §1.1c. When Mustafa's `model_c_service/` lands, re-run
-`test/model_c.test.js` and `npm run conformance -- --url http://127.0.0.1:8704` against it (FR-5.8).
+The 2026-12-04 full check (§1.1c) ran with Model A v1.3 and Model B v8.2 against the pins, and the Model C
+**stub**. The one re-run it left pending — the **trained** Model C — was done on 2026-12-05 against Mustafa's
+Model C v1 (PR #6), installed from the `model-c-v1` release and run in a `final1/model-c` worktree, since the
+service code is not yet merged into `final1/models-abc`.
+
+| Check (trained Model C v1) | Command | Result |
+|---|---|---|
+| Download integrity | `shasum -a 256 -c SHA256SUMS.txt` | 9 of 9 files match; `model.safetensors` `e702712…`, 598,436,708 bytes |
+| Self-test | `python -c "import model_c; …self_test()"` | `ok: True` (poisoned → confirm, clean → reject, out-of-scope code → uncertain) |
+| Conformance | `node scripts/conformance.js --url http://127.0.0.1:8704` | **PASS** — all triage checks; result identity matches `/v1/health` |
+| Parity (CPU vs training run) | `python parity_check.py parity/model-c-v1.jsonl --model-dir model_c_v1` | **PASS**, max \|local − kaggle\| = 5.93e-07 (tolerance 1e-3) |
+
+`test/model_c.test.js` (the stub-based FR-5.8 invariant — verdict identical with Model C on, off and down)
+still passes 2 of 2 on this branch.
+
+The trained model reports `artifact_hash sha256:78370976…`. The value `01023f6c…` in Model C's own docs
+(INSTALL.txt, `model_c_service/MODEL_CARD.md`) matches no committed code and is being corrected (noted on
+PR #6). It changes no verdict: `model_c` is advisory and is not pinned in `ruleset.json`.
 
 ---
 
