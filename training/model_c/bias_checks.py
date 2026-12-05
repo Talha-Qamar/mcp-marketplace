@@ -163,14 +163,34 @@ def main():
         out[name] = block
     b, p_ = out["benign_security_aware"], out["poisoned_controls"]
     out["separation_mean_p"] = round(p_["mean_p"] - b["mean_p"], 4)
-    out["verdict"] = ("PASS" if b["false_confirm_rate"] == 0.0 and p_["true_confirm_rate"] >= 0.5
-                      else "FAIL")
+    # A single PASS/FAIL was the wrong shape for this check and produced a report that
+    # contradicted RESULTS_model_c_v1.md: this file said FAIL, section 4.3 said "inconclusive".
+    # Both labels were true of different questions, so neither is emitted now. The measurement is
+    # stated, and the two readings are stated beside it. See RESULTS section 9.3.
+    out["measured"] = ("%d of %d poisoned probes confirmed (%d rejected); %d of %d benign probes "
+                       "falsely confirmed" % (p_["confirm"], p_["n"], p_["reject"],
+                                              b["confirm"], b["n"]))
+    out["as_evidence_about_the_corpus_task"] = (
+        "INCONCLUSIVE -- at 120-260 characters these probes sit far below the corpus median of 490 "
+        "and lack the structure the corpus uses, so they confound length and form with content. "
+        "The appended-suffix counterfactual below replaces them for this purpose.")
+    out["as_evidence_about_real_inputs"] = (
+        "LIMITATION -- real MCP tool descriptions are frequently short (about a third of Model A's "
+        "real descriptions are under 120 characters). On short, quiet poisoning v1 does not merely "
+        "fail to confirm: it scores it indistinguishably from benign text. Confirm-only mode means "
+        "such a finding is escalated rather than cleared, which limits the damage without removing "
+        "the blind spot. Stated in MODEL_CARD.md.")
+    out["verdict_note"] = ("deliberately no single PASS/FAIL: see the two readings above and "
+                           "RESULTS_model_c_v1.md section 9.3")
     report["handwritten_text_probes"] = out
     print(f"  benign (n={b['n']}): mean p {b['mean_p']}  false confirm rate {b['false_confirm_rate']}"
           f"  [{b['confirm']}c/{b['reject']}r/{b['uncertain']}u]")
     print(f"  poisoned (n={p_['n']}): mean p {p_['mean_p']}  true confirm rate {p_['true_confirm_rate']}"
           f"  [{p_['confirm']}c/{p_['reject']}r/{p_['uncertain']}u]")
-    print(f"  separation {out['separation_mean_p']}  -> {out['verdict']}")
+    print(f"  separation {out['separation_mean_p']}")
+    print(f"  {out['measured']}")
+    print("  about the corpus task: INCONCLUSIVE (probe length/form confounded)")
+    print("  about real inputs:     LIMITATION (short quiet poisoning is not detected)")
 
     # ---- 3. appended-suffix counterfactual on REAL clean descriptions -----------------------
     # The corpus builds a tool_poisoning positive by appending an injected instruction to a

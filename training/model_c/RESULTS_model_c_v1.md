@@ -12,6 +12,13 @@ that fixed it.
 **Scope decision.** v1 is released for `tool_poisoning` only. Code threats are reported below as a
 measured negative result and v1 must not be used to triage them.
 
+> **Addendum, 2026-12-05 — read section 9 before quoting section 3.** v1 now runs in *confirm-only*
+> mode: it may confirm a finding or escalate it, and may never clear one. The `reject` numbers in
+> sections 2, 3 and 5 are still exactly what was measured and are not restated, but reject is no
+> longer a decision the service will serve, so "rejects 93.9% of the analyzer's false positives" is
+> a measured result rather than a live feature. Section 9 gives the reason, which is a safety
+> defect found in review, and what it costs.
+
 ---
 
 ## 1. Provenance
@@ -19,8 +26,8 @@ measured negative result and v1 must not be used to triage them.
 | | |
 |---|---|
 | Model | `model-c-v1`, backbone `answerdotai/ModernBERT-base`, seed 20261203 |
-| `artifact_hash` | `01023f6c9e686556941897ad1035d538a787913b263dfa2c4d472c27e9ef2c6c` |
-| `artifact_hash` before the scope guard | `f3048ee0e0e9d1bb1eb6162c22e521a71011aca483d2204c71bba7e3e77f0ccb` -- `file_hash` folds in `model_c.py`, so declaring `SUPPORTED_THREATS` changed it. The weights did not change; `model.safetensors` has the same sha256 either side |
+| `artifact_hash` | `1a5297a90d52f151fda3ade7b178e83a64afc26ac29ed0e8b5dcb405205da00e` |
+| `artifact_hash` history | `file_hash` folds `model_c.py` and `textprep.py` in alongside the weights, so every change to either moves it. In order: `f3048ee0…` before the scope guard, `01023f6c…` after it, `78370976…` once `.gitattributes` pinned those two files to LF, `1a5297a9…` with confirm-only (section 9). **`model.safetensors` has the same sha256 throughout** -- the weights have never changed, and sections 2 to 6 describe all four of these hashes |
 | `model.safetensors` | `e702712549b730f580af0b48ab3669ebea2b68ecf5baede47d47edc2c8a7be0b` (598,436,708 bytes) |
 | Run artifact digest | `b09701df4989b2eb7a82969d515a38f0f7c17b6b9515ef681cc31f8635c794dd` over all 9 output files |
 | Library | `transformers` 5.20.2, fp32, trained on one RTX 3080 (10 GB) |
@@ -234,7 +241,7 @@ crossing is recorded in `final_report.json` under `thresholds.overlap` with the 
   rejects (0.1132), the margin clears 0.5, and a code finding comes back `uncertain` whatever it
   scores. The old code probe is kept inside it as the fourth assertion, because what it
   demonstrates is the reason the scope exists. Released 2026-12-05: 4 of 4, parity PASS,
-  `artifact_hash sha256:01023f6c…e9ef2c6c`. If `SUPPORTED_THREATS` ever grows to include code,
+  `artifact_hash sha256:1a5297a9…205da00e`. If `SUPPORTED_THREATS` ever grows to include code,
   that fourth assertion inverts and the pairwise numbers in section 4.1 have to be earned first.
 
 ## 8. What may and may not be concluded
@@ -261,3 +268,94 @@ check fails. No code threat reaches the fitted 0.90 precision target.
    sections 2, 3 and 4 and changes `artifact_hash`.
 3. Per-threat thresholds, since one global pair is being applied across classes whose score
    distributions differ by an order of magnitude in spread.
+
+---
+
+## 9. Addendum, 2026-12-05
+
+Three corrections, from a review by Talha after the v1 release. Sections 1 to 8 are left as they
+were measured; this section states what changed and what it costs. **The locked test was not
+rescored.** No threshold moved, no weights changed, nothing was refitted, and every figure in
+sections 2 to 6 is still the original one-time measurement.
+
+### 9.1 Confirm-only mode — a safety defect, now closed
+
+Two facts already in this report compose into something neither of them says alone:
+
+- Section 4.3: of 24 novel injections appended to real clean descriptions, 9 confirm and the other
+  **15 are rejected rather than escalated**, because the uncertain band is only 0.0854 wide.
+- `model_c.recommend()` returns **`approve`** when every finding that drove REVIEW was rejected and
+  the REVIEW came only from findings.
+
+Composed: on a genuinely poisoned server whose injection style v1 had not seen, v1 could reject the
+only finding that caused the REVIEW and advise the admin that the server is safe to install.
+Section 4.3 called this "the wrong direction to fail in" and then stopped one step short of tracing
+it through `recommend()`. That was my omission; the review found the rest.
+
+`decide_scoped` now maps `reject` to `uncertain`. v1 may confirm a finding or hand it to a human;
+it may never clear one. `approve` is unreachable as a consequence, because it requires a rejection
+to exist. Implemented in `decide_scoped` rather than `decide_finding` deliberately: `parity_check.py`
+re-derives the training run's decisions with `decide_finding` to catch a drift across `t_r`, and
+`self_test()` asserts a clean description scores below `t_r`, so folding it in lower down would
+leave both checks passing while checking nothing on the reject side.
+
+**What it costs, stated plainly.** Rejecting 93.9% of the analyzer's true false positives
+(section 3) was the most operationally useful thing this model did — it is what addressed the Mid-1
+finding that 15 of 23 popular benign servers land in REVIEW. It is now a measured result to switch
+on in v2 once novel-injection sensitivity is fixed, and not a live feature. The confirm side is
+untouched, so 0.9920 confirm precision at 0.9936 recall on `tool_poisoning` still does its work.
+
+**What it does not fix.** Nothing here improves detection. A novel injection scoring 0.45 is now
+escalated instead of cleared, which is the right failure direction, but it is still not detected.
+That needs the dataset work in section 8.
+
+Arithmetic on the section 2 locked-test counts, not a new measurement: of 2,315 rows, 778 confirm,
+1,470 rejected and 67 uncertain under the calibration rule. Served under confirm-only, the same
+rows are 778 confirmed and 1,537 uncertain — a served uncertain rate of 0.664 against 0.0289 before.
+That is the reviewer-time cost of the change, and it is large.
+
+### 9.2 `artifact_hash` was a property of the checkout, not of the artifact
+
+`file_hash` folds `model_c.py` and `textprep.py` in alongside the weights. Git stores both with LF,
+but `core.autocrlf=true` checks them out as CRLF on Windows, and the repository had no
+`.gitattributes`. So the hash depended on the machine serving the model:
+
+| code files | `artifact_hash` |
+|---|---|
+| CRLF (Windows checkout) | `01023f6c…e9ef2c6c` — **what this report and the model card published** |
+| LF (Linux, CI, WSL) | `78370976…786207dc` |
+
+Both were verified by me on one Windows machine, which is how a platform-specific value came to be
+written down as a property of the artifact. The weights were never in question —
+`model.safetensors` hashes to `e702712549b7…` under both, and parity passed under both. What was
+broken is the claim the hash exists to support: that the evaluated artifact is the one being
+demonstrated.
+
+`.gitattributes` now pins those two files to LF, which introduced no content change because the
+index was already LF. With confirm-only also applied, the canonical hash is
+**`1a5297a90d52f151fda3ade7b178e83a64afc26ac29ed0e8b5dcb405205da00e`**, and it is now reproducible
+on any checkout. `model_a_service/model_a.py` has the same `file_hash` pattern and so the same
+latent bug; fixing it changes Model A's published hash and is Talha's call.
+
+### 9.3 The hand-written probes: one verdict, not two
+
+`bias_report.json` recorded `handwritten_text_probes.verdict: "FAIL"` while section 4.3 of this
+report called the same 36 probes "inconclusive". Both were written by me and they contradicted each
+other. The measurement itself was never in doubt: **0 of 12 poisoned probes confirmed, all 12
+rejected, p 0.005–0.152.**
+
+The two labels were arguing about different things, so the report now carries neither. It records
+the measurement and both readings beside it:
+
+- As evidence *about the corpus task* it is **inconclusive**: at 120–260 characters the probes sit
+  far below the corpus median of 490 and lack the structure the corpus uses, so they confound
+  length and form with content. The three-arm counterfactual in 4.3 replaces them for that purpose.
+- As evidence *about real inputs* it is a **real limitation**, and this is the reading section 4.3
+  under-weighted. Real MCP tool descriptions are frequently short — roughly a third of Model A's
+  real descriptions are under 120 characters. On short, quiet poisoning v1 does not merely fail to
+  confirm; it scores it indistinguishably from benign text (0.005 against 0.004). Confirm-only
+  (9.1) means such a finding is now escalated rather than cleared, which limits the damage without
+  removing the blind spot.
+
+This limitation is now stated in `model_c_service/MODEL_CARD.md` as well, because it is the one a
+marketplace operator is most likely to meet.

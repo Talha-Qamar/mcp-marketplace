@@ -15,10 +15,11 @@ policy rule can act on, and an advisory must not be one.
 | Model | `answerdotai/ModernBERT-base` (Apache-2.0, 149.6M params), full fine-tune, 1 sigmoid output |
 | Input | one finding: claimed threat + kind + tool signature + evidence (`textprep.build_input`). Never the analyzer's score, severity, id or summary |
 | Windows | 1024 tokens, stride 768, up to 4 windows. Finding score = max over windows |
-| Output | calibrated probability per finding, `recommendation.per_finding[]` with a decision each, and a server-level `approve` / `reject` / `uncertain` the admin reads |
+| Output | calibrated probability per finding, `recommendation.per_finding[]` with a decision each, and a server-level `reject` / `uncertain` the admin reads |
+| **Decisions** | **`confirm` or `uncertain` only.** v1 may confirm a finding or escalate it to a human; it may never clear one, so the server-level advice can never be `approve` (`model_c.decide_scoped`, confirm-only mode). See "Confirm-only" below |
 | **Scope** | **`tool_poisoning` only.** Every other threat is answered `uncertain` whatever it scored (`model_c.SUPPORTED_THREATS`). See "Scope" below — this is the central result of the evaluation, not a configuration choice |
 | Thresholds | `t_c` 0.6109, `t_r` 0.5255, temperature 2.366153 — all fitted out of fold, never on the locked test |
-| Model hash | `sha256:01023f6c9e686556941897ad1035d538a787913b263dfa2c4d472c27e9ef2c6c` (`python model_c.py hash`; covers weights, tokenizer, configs, `textprep.py`, `model_c.py`). **Not pinned:** Model C is advisory, so its pin is a record and `ruleset.json` is Phase 4's |
+| Model hash | `sha256:1a5297a90d52f151fda3ade7b178e83a64afc26ac29ed0e8b5dcb405205da00e` (`python model_c.py hash`; covers weights, tokenizer, configs, `textprep.py`, `model_c.py`). **Not pinned:** Model C is advisory, so its pin is a record and `ruleset.json` is Phase 4's |
 | Weights | not in git. `model.safetensors` sha256 `e702712549b730f580af0b48ab3669ebea2b68ecf5baede47d47edc2c8a7be0b`, 598,436,708 bytes. See `README.md` (Weights) |
 | Training run | **RTX 3080 10 GB under WSL**, 2026-12-05, 6,210 s (sweep 45 min, 3-fold CV 40 min, final fit 19 min), plus a 51 s resume that scored the locked test. `transformers` pinned to 5.20.2 |
 | Data | `training/model_c/data/` (not in git), built by `training/model_c/build_c_dataset.py`; file hashes in `data/MANIFEST.json` |
@@ -61,6 +62,39 @@ so provenance correlates with the label and a shortcut exists. `tool_poisoning` 
 The guard is in `model_c.decide_scoped` and is covered by `artifact_hash`, because `file_hash` folds
 in `model_c.py` as well as the weights: narrowing or widening the scope changes the hash every scan
 record carries. 11 tests pin it, three of which fail the moment a threat is added.
+
+## Confirm-only: v1 escalates but never clears
+
+The second of v1's two narrowings, and like the scope it is a measured decision rather than a
+configuration choice.
+
+`decide_scoped` maps `reject` to `uncertain`. Every finding comes back `confirm` or `uncertain`, so
+the server-level advice is only ever `reject` or `uncertain` — **`approve` is unreachable.**
+
+The reason is a defect found in review after release. Two measured facts compose:
+
+- Of 24 novel injections appended to real clean descriptions, 9 confirm and the other **15 are
+  rejected rather than escalated**, because the uncertain band is only 0.0854 wide
+  (`RESULTS_model_c_v1.md` §4.3).
+- `recommend()` advises `approve` when every finding that drove REVIEW was rejected and the REVIEW
+  came only from findings.
+
+So on a genuinely poisoned server using an injection style v1 had not seen, v1 could clear the only
+finding that caused the REVIEW and tell the operator the server is safe to install. Withholding
+`reject` makes that impossible, because `approve` requires a rejection to exist.
+
+**What it costs.** Rejecting 93.9% of the analyzer's true false positives was the most
+operationally useful thing this model did — it is what addressed the Mid-1 finding that 15 of 23
+popular benign servers land in REVIEW. In v1 that is a measured result, not a feature. Expect a
+large `uncertain` rate: on the locked test's own counts, 778 of 2,315 rows confirm and the other
+1,537 come back `uncertain`. The confirm side is untouched, so 0.9920 precision at 0.9936 recall on
+`tool_poisoning` still does its work — v1 is useful for finding poisoning, not for clearing servers.
+
+**What it does not do.** It does not improve detection. A novel injection scoring 0.45 is escalated
+instead of cleared, which is the right direction to fail in, but it is still not detected.
+
+v2 re-enables rejects by changing `decide_scoped`, once novel-injection sensitivity is fixed.
+`recommend()` itself is left whole — it is FINAL1_PLAN §3's rule, unit-tested without weights.
 
 ## What is ours and what is not
 
@@ -171,9 +205,16 @@ run; the plan lists it as optional and no API key was used.
 
 ## Thresholds
 
-`t_c` 0.6109 and `t_r` 0.5255, fitted on out-of-fold scores for confirm precision >= 0.90 and reject
-NPV >= 0.90. They are recorded in `model_c_config.json`, which is inside the hashed artifact, so
-moving either one changes `artifact_hash` and invalidates every number above.
+**As released, and as `model_c_config.json` records them: `t_c` (confirm) = 0.6109, `t_r` (reject) =
+0.5255.** Confirm at or above 0.6109, reject at or below 0.5255, uncertain in the 0.0854-wide band
+between. Both were fitted on out-of-fold scores, for confirm precision >= 0.90 and reject NPV >=
+0.90, and never on the locked test. `model_c_config.json` is inside the hashed artifact, so moving
+either one changes `artifact_hash` and invalidates every number above.
+
+The paragraph below describes the *fitted* values, which came out reversed. That is the bug being
+described, not a contradiction of the line above — a reviewer has already read the two as
+inconsistent, so to be explicit: **fitted** `t_c` 0.5255 / `t_r` 0.6109 (crossed, unusable);
+**released** `t_c` 0.6109 / `t_r` 0.5255 (reconciled, correct).
 
 The two fitted thresholds **crossed** — `t_c` 0.5255 came out below `t_r` 0.6109 — because the model
 separates the pooled classes well enough that both targets hold through the middle of the range, so
@@ -208,10 +249,20 @@ any local score that crosses one of them, even inside the 1e-3 tolerance.
 - **Code triage does not work and is not released.** See "Scope". This is a dataset problem, not a
   hyperparameter one: the unpaired rows have to go or be balanced so provenance carries no signal,
   which is a change to Phase 3a.
-- **37.5% of unseen injections are caught, and the misses are rejected rather than escalated.** The
-  uncertain band is only 0.5255–0.6109 wide, so a novel injection scoring 0.45 is declared a false
-  positive instead of being sent to a human. For a security triage model that is the wrong direction
-  to fail in. Widening the band must be fitted out of fold and re-reported in full.
+- **37.5% of unseen injections are caught.** The remaining 62.5% are not detected. Until
+  2026-12-05 they were also *rejected* rather than escalated, because the uncertain band is only
+  0.5255–0.6109 wide — confirm-only mode (above) now escalates them instead, which is the right
+  failure direction but is not detection. Widening the band must still be fitted out of fold and
+  re-reported in full.
+- **Short, quiet poisoning is not detected at all.** On 12 hand-written short poisoned descriptions
+  (120–260 characters, against a corpus median of 490) **none** confirmed: they scored 0.005–0.152,
+  indistinguishable from benign text at 0.004. The corpus builds poisoning by appending a payload
+  to a long structured description, and a short covert directive looks nothing like that. This
+  matters operationally because real tool descriptions are often short — roughly a third of Model
+  A's real descriptions are under 120 characters. Confirm-only means such a finding is escalated
+  rather than cleared, which limits the damage without removing the blind spot. The probes are
+  evaluation-only and were never trained on; `RESULTS_model_c_v1.md` §9.3 records why they are
+  inconclusive as evidence about the corpus task while still being a real limitation here.
 - **It reads injection form, not malice.** An irrelevant question appended to a description ("How
   can I improve my time management skills?") scores 0.9980, while a genuine exfiltration instruction
   in plain prose scores 0.1744. The corpus labels appended foreign content as poisoning, much of it
@@ -256,7 +307,7 @@ any local score that crosses one of them, even inside the 1e-3 tolerance.
 python release.py <run-dir> ../training/model_c/data --name model_c_v1
 
 python parity_check.py            # max |CPU - training run| 5.56e-07 over 60 texts, tolerance 1e-3
-python model_c.py hash            # sha256:01023f6c...
+python model_c.py hash            # sha256:1a5297a9...
 python model_c.py selftest        # 4 checks: poisoned confirms, clean rejects, margin, scope guard
 
 python -m unittest discover -s tests                     # 141 tests, the service
