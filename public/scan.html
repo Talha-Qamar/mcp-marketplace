@@ -3,10 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Security Scan — MCP Secure</title>
+    <title>Scan an MCP server — MCP Secure</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/styles.css">
+    <link rel="stylesheet" href="/css/scan.css">
     <script>
       (function(){const s=localStorage.getItem('mcp_theme')||(window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');document.documentElement.setAttribute('data-theme',s);})();
     </script>
@@ -14,55 +15,64 @@
 <body>
     <div id="navbar-container"></div>
 
-    <main class="container" style="padding-top:2rem;padding-bottom:4rem;max-width:960px;">
-        <div class="mcs-page-header">
-            <div class="mcs-page-badge">🔒 MCP Secure — Feature 1</div>
-            <h1>Security Scan Pipeline</h1>
-            <p style="margin:0;max-width:640px;">
-                Watch a server flow through the full detection pipeline — fingerprinting, three parallel analyzers,
-                deterministic policy engine — to a signed, blockchain-anchored verdict.
+    <main class="sp">
+        <header class="sp-head">
+            <div class="sp-eyebrow">MCP Secure · scan pipeline</div>
+            <h1>Scan an MCP server</h1>
+            <p class="sp-lede">
+                Each scan pins one commit, runs the analyzers on its code and tool descriptions, and a fixed policy
+                decides PASS, REVIEW or FAIL. The real servers below carry a label from the GitHub Advisory Database,
+                so every verdict can be checked against it.
             </p>
-        </div>
+        </header>
 
-        <!-- Legend -->
-        <div id="mcs-legend-container"></div>
-
-        <!-- Server selector / trigger -->
-        <div class="card" id="scan-selector" style="margin-bottom:2rem;">
-            <h3 style="margin-bottom:1rem;">Select a Server to Scan</h3>
-            <p style="color:var(--text-3);font-size:0.875rem;margin-bottom:1.25rem;">
-                Choose one of the real servers below (pinned releases, labelled by the GitHub Advisory Database),
-                or use the field to scan any marketplace server. The same commit always produces the same verdict.
-            </p>
-
-            <!-- Real-server quick-picks (filled from /api/mcs/real-demo) -->
-            <div id="scan-picks" style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-bottom:1.25rem;"></div>
-
-            <div style="display:flex;gap:0.75rem;align-items:flex-end;flex-wrap:wrap;">
-                <div class="form-field" style="flex:1;min-width:200px;margin:0;">
-                    <label class="label" for="server-slug-input">Server Slug</label>
-                    <input class="input" id="server-slug-input" placeholder="e.g. maigret-vulnerable" value="">
-                </div>
-                <div style="display:flex;align-items:center;gap:0.5rem;">
-                    <label style="display:flex;align-items:center;gap:0.5rem;color:var(--text-2);font-size:0.875rem;cursor:pointer;">
-                        <input type="checkbox" id="fast-mode-toggle"> Fast mode (skip delays)
-                    </label>
-                </div>
-                <button class="btn btn-primary" id="scan-btn" onclick="startScan()">
-                    ▶ Run Scan
-                </button>
+        <!-- Picker: the labelled real servers, then any marketplace listing -->
+        <section id="scan-selector">
+            <div class="sp-section-head">
+                <h2>Real servers with a known label</h2>
+                <span class="sp-meta" id="sp-measured-meta"></span>
             </div>
-        </div>
+            <div class="sp-stats" id="sp-stats"></div>
+            <div class="sp-card sp-table-card">
+                <table class="sp-table" id="sp-real-table">
+                    <thead>
+                        <tr>
+                            <th>Server and release</th>
+                            <th>GitHub advisory label</th>
+                            <th>Expected</th>
+                            <th>Last verdict</th>
+                            <th class="sp-col-agree">Agrees</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody id="sp-real-rows">
+                        <tr><td colspan="6" class="sp-muted">Loading servers</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <p class="sp-note" id="sp-wider-run"></p>
 
-        <!-- Pipeline output -->
-        <div id="pipeline-container" style="display:none;">
+            <div class="sp-section-head sp-section-gap">
+                <h2>Scan a marketplace listing</h2>
+            </div>
+            <form class="sp-card sp-slug-form" id="sp-slug-form" autocomplete="off">
+                <label class="sp-label" for="server-slug-input">Listing slug</label>
+                <div class="sp-slug-row">
+                    <input class="input" id="server-slug-input" placeholder="weather-tools">
+                    <button class="btn btn-primary" id="scan-btn" type="submit">Scan listing</button>
+                </div>
+                <div class="sp-form-error" id="sp-form-error" hidden></div>
+            </form>
+        </section>
+
+        <!-- One scan: progress, then the report -->
+        <section id="pipeline-container" hidden>
+            <div class="sp-run-bar">
+                <button class="btn btn-outline btn-sm" type="button" id="sp-back">Back to servers</button>
+                <span class="sp-meta" id="sp-run-meta"></span>
+            </div>
             <div id="pipeline-inner"></div>
-        </div>
-
-        <!-- Rescan controls -->
-        <div id="rescan-controls" style="display:none;margin-top:2rem;text-align:center;">
-            <button class="btn btn-outline" onclick="resetScan()">← Scan Another Server</button>
-        </div>
+        </section>
     </main>
 
     <div id="footer-container"></div>
@@ -71,107 +81,6 @@
     <script src="/js/components.js"></script>
     <script src="/js/app.js"></script>
     <script src="/js/mcpsecure.js"></script>
-    <script>
-    document.addEventListener('DOMContentLoaded', async () => {
-        // Render legend
-        MCSViews.renderMCSLegend(document.getElementById('mcs-legend-container'));
-
-        // Fast mode toggle
-        document.getElementById('fast-mode-toggle').addEventListener('change', (e) => {
-            window.FAST_MODE = e.target.checked;
-        });
-
-        // Pre-fill from URL param
-        const params = new URLSearchParams(location.search);
-        const preSlug = params.get('server');
-        if (preSlug) {
-            document.getElementById('server-slug-input').value = preSlug;
-            if (params.has('fast')) { window.FAST_MODE = true; document.getElementById('fast-mode-toggle').checked = true; }
-            // Auto-start if prefill=true
-            if (params.has('prefill')) setTimeout(() => startScan(), 500);
-        }
-    });
-
-    function pickServer(slug) {
-        document.getElementById('server-slug-input').value = slug;
-        document.querySelectorAll('#scan-picks .btn').forEach(b => { b.style.borderColor = ''; });
-        const el = document.getElementById('pick-' + slug);
-        if (el) el.style.borderColor = 'var(--accent)';
-    }
-
-    // One button per seeded real server, with its external label.
-    (async function loadPicks() {
-        const servers = await fetch('/api/mcs/real-demo').then(r => r.json()).catch(() => []);
-        const LABEL = { vulnerable: 'advisory: vulnerable release', patched: 'advisory: patched release', no_advisory: 'no published advisory' };
-        document.getElementById('scan-picks').innerHTML = servers.filter(s => s.seed).map(s => {
-            const ids = (s.label.advisories || []).map(a => a.cve || a.ghsa).slice(0, 1).join('');
-            return `<button class="btn btn-outline" id="pick-${escapeHtml(s.seed)}" onclick="pickServer('${escapeHtml(s.seed)}')" style="flex-direction:column;align-items:flex-start;gap:0.1rem;">
-                <span>${escapeHtml(s.name)}</span>
-                <span style="color:var(--text-3);font-size:0.72rem;font-weight:400;">${escapeHtml(LABEL[s.label.kind] || s.label.kind)}${ids ? ' · ' + escapeHtml(ids) : ''}</span>
-            </button>`;
-        }).join('');
-    })();
-
-    async function startScan() {
-        const slug = document.getElementById('server-slug-input').value.trim();
-        if (!slug) { alert('Please enter a server slug or pick a demo server.'); return; }
-
-        const btn = document.getElementById('scan-btn');
-        btn.disabled = true;
-        btn.textContent = 'Scanning…';
-
-        document.getElementById('scan-selector').style.display = 'none';
-        document.getElementById('pipeline-container').style.display = 'block';
-        document.getElementById('pipeline-inner').innerHTML = '<div style="text-align:center;padding:3rem;"><span class="mcs-spinner" style="width:2rem;height:2rem;"></span><p style="margin-top:1rem;color:var(--text-3);">Initialising detection pipeline…</p></div>';
-
-        try {
-            const inner = document.getElementById('pipeline-inner');
-
-            // Live stage list, driven by real backend events over SSE.
-            const live = createLiveStageView(inner);
-            const result = await streamScan(slug, { onStage: e => live.onStage(e) });
-            live.finish();
-
-            // Everything above already happened for real, so the detailed
-            // replay below runs without the cosmetic per-stage delays.
-            const detail = document.createElement('div');
-            inner.appendChild(detail);
-
-            // Hand the detailed view the real measurements from the stream so
-            // it reports facts instead of inventing them.
-            const facts = {};
-            for (const ev of live.events) {
-                if (ev.status === 'done') facts[ev.stage] = ev;
-            }
-
-            setFastMode(true);
-            try {
-                await renderPipelineAnimation(detail, result, () => {}, facts);
-            } finally {
-                setFastMode(new URLSearchParams(location.search).has('fast'));
-            }
-            document.getElementById('rescan-controls').style.display = 'block';
-        } catch (e) {
-            document.getElementById('pipeline-inner').innerHTML = `
-                <div class="card" style="border-color:var(--error);text-align:center;padding:2rem;">
-                    <strong style="color:var(--error);">Scan Error</strong>
-                    <p>${escapeHtml(e.message)}</p>
-                    <button class="btn btn-outline" onclick="resetScan()">← Try again</button>
-                </div>`;
-            document.getElementById('rescan-controls').style.display = 'block';
-        }
-
-        btn.disabled = false;
-        btn.textContent = '▶ Run Scan';
-    }
-
-    function resetScan() {
-        document.getElementById('scan-selector').style.display = 'block';
-        document.getElementById('pipeline-container').style.display = 'none';
-        document.getElementById('rescan-controls').style.display = 'none';
-        document.getElementById('pipeline-inner').innerHTML = '';
-        document.getElementById('server-slug-input').value = '';
-    }
-    </script>
+    <script src="/js/scan-page.js"></script>
 </body>
 </html>

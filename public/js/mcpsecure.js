@@ -236,6 +236,8 @@ const STAGE_LABELS = {
   parse: 'Parse source & extract tool views',
   ingest: 'Ingest: pin source, select files, discover tools',
   ingest_checks: 'Declared vs discovered tools',
+  desc_capability: 'Description vs code',
+  ts_taint: 'TS/JS taint analyzer',
   ast_taint: 'AST taint analyzer',
   model_b: 'Model B — code classifier',
   model_a: 'Model A — tool poisoning / preference manipulation',
@@ -333,10 +335,10 @@ function createLiveStageView(container) {
  * Falls back to the plain POST endpoint when EventSource is unavailable.
  */
 function streamScan(slug, options = {}) {
-  const { baitAndSwitch = false, onStage, onBegin } = options;
+  const { baitAndSwitch = false, onStage, onBegin, realDemo = null } = options;
 
   return new Promise((resolve, reject) => {
-    if (typeof EventSource === 'undefined') {
+    if (typeof EventSource === 'undefined' && !realDemo) {
       fetch('/api/mcs/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -346,7 +348,7 @@ function streamScan(slug, options = {}) {
       return;
     }
 
-    const params = new URLSearchParams({ serverSlug: slug });
+    const params = new URLSearchParams(realDemo ? { realDemo } : { serverSlug: slug });
     if (baitAndSwitch) params.set('baitAndSwitch', 'true');
     const es = new EventSource('/api/mcs/scan/stream?' + params.toString());
     let settled = false;
@@ -1676,7 +1678,8 @@ function renderTextEvidence(d, slot) {
   return out.length ? `<div class="mcs-text-evidence" style="font-size:0.78rem;color:var(--text-2);margin-top:0.3rem;line-height:1.5;">${out.join('')}</div>` : '';
 }
 
-function renderVerdictEvidence(scanRecord) {
+// opts.truth: false when the caller already shows the ground truth (scan page).
+function renderVerdictEvidence(scanRecord, opts = {}) {
   if (!scanRecord || !scanRecord.policy) return '';
   const pol = scanRecord.policy;
   const all = new Map();
@@ -1686,7 +1689,7 @@ function renderVerdictEvidence(scanRecord) {
   const decisive = (pol.reasons || []).filter(r => r.verdict);
   const counted = (pol.effective_findings || []).filter(e => e.effective_score >= 0.4);
   const evidenceOnly = (pol.effective_findings || []).length - counted.length;
-  const truth = renderGroundTruth(scanRecord.ground_truth);
+  const truth = opts.truth === false ? '' : renderGroundTruth(scanRecord.ground_truth);
   if (!decisive.length && !counted.length) {
     return `<div class="mcs-evidence"><div class="mcs-evidence-title">Why this verdict</div>${truth}
       <p style="margin:0;color:var(--text-2);font-size:0.85rem;">No rule fired: every required analyzer ran, the code was covered, and no finding reached the review threshold.${evidenceOnly ? ` (${evidenceOnly} low-score finding(s) kept as evidence only.)` : ''}</p></div>`;
@@ -1694,7 +1697,7 @@ function renderVerdictEvidence(scanRecord) {
   const files = (scanRecord.evidence_files || []).filter(f => f && typeof f.text === 'string' && Array.isArray(f.marks));
   const uid = 'ev' + (++evidenceUid);
   const fileIndex = new Map(files.map((f, i) => [f.path, i]));
-  const rules = decisive.map(r => `<li><strong>${escapeHtml(r.verdict)}</strong> · ${escapeHtml(RULE_TEXT[r.rule] || r.rule)}<br><span style="color:var(--text-3);">${escapeHtml(r.message)}</span></li>`).join('');
+  const rules = opts.rules === false ? '' : decisive.map(r => `<li><strong>${escapeHtml(r.verdict)}</strong> · ${escapeHtml(RULE_TEXT[r.rule] || r.rule)}<br><span style="color:var(--text-3);">${escapeHtml(r.message)}</span></li>`).join('');
   const cards = counted.slice(0, 8).map(e => {
     const f = all.get(e.finding_id) || {};
     const loc = f.location || {};
@@ -1780,7 +1783,8 @@ window.renderVerdictEvidence = renderVerdictEvidence;
   st.id = 'mcs-evidence-css';
   st.textContent = `
     .mcs-evidence{margin-top:1rem;text-align:left;container-type:inline-size}
-    .mcs-evidence-title{font-weight:700;font-size:0.9rem;margin-bottom:0.5rem}
+    .mcs-evidence-title{font-weight:500;font-size:0.9375rem;margin-bottom:0.5rem}
+    .mcs-quiet-tag{font-size:0.75rem;font-family:var(--font-mono,monospace);color:var(--text-3);border:1px solid var(--border);border-radius:4px;padding:0 0.375rem;margin-left:0.25rem}
     .mcs-evidence-rules{margin:0 0 0.75rem 1.1rem;padding:0;font-size:0.82rem;line-height:1.55}
     .mcs-evidence-card{border:1px solid var(--border);border-left:3px solid var(--border);border-radius:6px;padding:0.6rem 0.75rem;margin-bottom:0.5rem;background:transparent}
     .mcs-ev-fail{border-left-color:#cf222e}
@@ -1823,7 +1827,7 @@ window.renderVerdictEvidence = renderVerdictEvidence;
     .mcs-cv-fixline .mcs-cv-fx{background:#58a6ff}
     .mcs-cv-note{padding-left:4.6rem}
     .mcs-gt{border:1px solid var(--border);border-radius:6px;padding:0.6rem 0.8rem;margin-bottom:0.8rem;font-size:0.8rem;background:rgba(127,127,127,0.04)}
-    .mcs-gt-head{font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-3);margin-bottom:0.4rem}
+    .mcs-gt-head{font-weight:500;font-size:0.8rem;color:var(--text-3);margin-bottom:0.4rem}
     .mcs-gt-row{display:grid;grid-template-columns:4.8rem minmax(0,1fr);gap:0.6rem;padding:0.2rem 0;line-height:1.5;color:var(--text-2)}
     .mcs-gt-row>span:first-child{color:var(--text-3)}
     .mcs-gt-row ul{margin:0.25rem 0 0 1rem;padding:0}
@@ -1856,18 +1860,18 @@ function renderModelC(tri, { compact = false } = {}) {
     const a = tri.analyzer || {};
     const stub = a.engine !== 'model';
     const badge = stub
-      ? '<span class="mcs-sim-badge" title="scripts/model_c_stub.py: fixed answers, not the trained model">STUB</span>'
-      : realAnalysisBadge('Trained Model C served over the analyzer contract. Advisory only.');
+      ? '<span class="mcs-quiet-tag" title="scripts/model_c_stub.py: fixed answers, not the trained model">stand-in, not the trained model</span>'
+      : '<span class="mcs-quiet-tag">trained model</span>';
     const colour = { reject: '#f87171', approve: '#4ade80', uncertain: '#fbbf24', confirm: '#f87171' };
     const rows = (rec.per_finding || []).map(f => `<tr>
         <td><code class="mcs-hash-short">${escapeHtml(String(f.finding_id || '').slice(7, 19))}</code></td>
-        <td>${escapeHtml(f.slot || '')}</td><td>${escapeHtml(f.threat || '')}</td>
+        <td>${escapeHtml(SLOT_NAME[f.slot] || f.slot || '')}</td><td>${escapeHtml(THREAT_LABEL[f.threat] || f.threat || '')}</td>
         <td style="color:${colour[f.decision] || 'inherit'};font-weight:600;">${escapeHtml(f.decision)}</td>
         <td>${typeof f.p === 'number' ? f.p.toFixed(2) : ''}</td></tr>`).join('');
     body = `
       ${p(`Recommendation: <strong style="color:${colour[rec.decision] || 'inherit'}">${escapeHtml(rec.decision)}</strong> ${badge}`)}
       ${rows ? `<table class="mcs-modelc-table" style="width:100%;font-size:0.8rem;border-collapse:collapse;margin:0.25rem 0 0.5rem;">
-        <thead><tr style="text-align:left;color:var(--text-3);"><th>Finding</th><th>Analyzer</th><th>Threat</th><th>Model C</th><th>p</th></tr></thead>
+        <thead><tr style="text-align:left;color:var(--text-3);"><th>Finding</th><th>Analyzer</th><th>Threat</th><th>Model C</th><th>P(true)</th></tr></thead>
         <tbody>${rows}</tbody></table>` : ''}
       ${compact ? '' : `<details style="font-size:0.8rem;color:var(--text-2);"><summary>Rationale and model identity</summary>
         <pre style="white-space:pre-wrap;margin:0.4rem 0;">${escapeHtml(rec.rationale)}</pre>
@@ -1876,7 +1880,6 @@ function renderModelC(tri, { compact = false } = {}) {
   }
   return `
     <div class="mcs-modelc-panel" data-testid="model-c-card">
-      <div class="mcs-modelc-icon">🤖</div>
       <div style="flex:1;min-width:0;">
         <strong>Model C — verification (advisory)</strong>
         ${body}
