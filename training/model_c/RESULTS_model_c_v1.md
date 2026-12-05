@@ -19,7 +19,8 @@ measured negative result and v1 must not be used to triage them.
 | | |
 |---|---|
 | Model | `model-c-v1`, backbone `answerdotai/ModernBERT-base`, seed 20261203 |
-| `artifact_hash` | `f3048ee0e0e9d1bb1eb6162c22e521a71011aca483d2204c71bba7e3e77f0ccb` |
+| `artifact_hash` | `01023f6c9e686556941897ad1035d538a787913b263dfa2c4d472c27e9ef2c6c` |
+| `artifact_hash` before the scope guard | `f3048ee0e0e9d1bb1eb6162c22e521a71011aca483d2204c71bba7e3e77f0ccb` -- `file_hash` folds in `model_c.py`, so declaring `SUPPORTED_THREATS` changed it. The weights did not change; `model.safetensors` has the same sha256 either side |
 | `model.safetensors` | `e702712549b730f580af0b48ab3669ebea2b68ecf5baede47d47edc2c8a7be0b` (598,436,708 bytes) |
 | Run artifact digest | `b09701df4989b2eb7a82969d515a38f0f7c17b6b9515ef681cc31f8635c794dd` over all 9 output files |
 | Library | `transformers` 5.20.2, fp32, trained on one RTX 3080 (10 GB) |

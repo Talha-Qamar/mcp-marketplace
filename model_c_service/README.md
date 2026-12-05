@@ -70,11 +70,17 @@ Not in git (`.gitignore`: `model_c_service/model_c_v*/`). Put the model folder a
 `model.safetensors`, `config.json`, `model_c_config.json` and the tokenizer files.
 
 ```bash
-kaggle kernels output <account>/model-c-v1 -p /tmp/model_c_out
-mv /tmp/model_c_out/model_c_v1 model_c_service/
+# v1 was NOT trained on Kaggle: the run is on an RTX 3080 (see MODEL_CARD.md, Training run).
+# Ask Mustafa for the model_c_v1/ folder -- 598 MB, so it travels out of band, not through git.
+python release.py <run-dir> ../training/model_c/data --name model_c_v1
 sha256sum model_c_service/model_c_v1/model.safetensors
-# sha256: PENDING -- filled in by release.py when Phase 3b finishes
+# e702712549b730f580af0b48ab3669ebea2b68ecf5baede47d47edc2c8a7be0b   598,436,708 bytes
 ```
+
+`release.py` is the supported path rather than copying by hand: it validates the config, rebuilds
+`parity/model-c-v1.jsonl`, runs the parity check and the self-test, and refuses to install anything
+that fails either. Released 2026-12-05: parity max |CPU - training run| 8.80e-07 against a 1e-3
+tolerance, self-test 4 of 4, `artifact_hash sha256:01023f6c9e686556...`.
 
 `model_c_config.json` must carry exactly these keys (validated on load, and by `release.py` before
 anything is installed):

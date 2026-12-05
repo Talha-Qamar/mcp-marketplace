@@ -50,8 +50,14 @@ def make_handlers(m):
                 "thresholds": {"confirm": m.cfg["t_c"], "reject": m.cfg["t_r"],
                                "temperature": m.cfg["temperature"]},
                 "consumes": ["server", "tools", "files", "findings"],
+                # `languages` stays as it is: the service still reads and windows code, it simply
+                # declines to judge it. `threats` is the scope it will actually answer on.
                 "languages": ["python", "typescript", "javascript", "text"],
-                "threats": sorted(m.cfg["threats"]),
+                "threats": sorted(model_c.SUPPORTED_THREATS),
+                "trained_threats": sorted(m.cfg["threats"]),
+                "scope_note": ("v1 answers on %s only; any other threat is reported uncertain "
+                               "whatever it scores. training/model_c/RESULTS_model_c_v1.md "
+                               "section 8." % ", ".join(sorted(model_c.SUPPORTED_THREATS))),
                 "contract_version": kit.CONTRACT_VERSION}
 
     def analyze(bundle, context):
@@ -74,9 +80,15 @@ def make_handlers(m):
                 "slot": f.get("slot") or "",
                 "threat": f.get("threat") or b["threat"],
                 "severity": f.get("severity"),   # from the policy's finding, never from the input
-                "decision": model_c.decide_finding(p, m.cfg["t_c"], m.cfg["t_r"]),
+                # Scoped, not bare: an out-of-scope threat is uncertain whatever it scored. The
+                # probability is still reported, because hiding it would make the advisory
+                # unauditable -- a reviewer can see what the model thought and that it was not
+                # trusted to act on it.
+                "decision": model_c.decide_scoped(p, m.cfg["t_c"], m.cfg["t_r"],
+                                                  f.get("threat") or b["threat"]),
                 "p": p,
             })
+        out_of_scope = [f for f in per_finding if not model_c.in_scope(f["threat"])]
 
         rec = model_c.recommend(per_finding, idless_review=idless, unscorable=unscorable,
                                 version=m.version,
@@ -93,6 +105,15 @@ def make_handlers(m):
                          % (dropped, model_c.MAX_FINDINGS))
         if idless:
             notes.append("a REVIEW reason carried no finding ids; it cannot be verified")
+        if out_of_scope:
+            # Named threats, not just a count: a reviewer reading "3 findings uncertain" would
+            # reasonably read it as a hesitant model, when the truth is that this model was never
+            # validated on those threats and is declining rather than hesitating.
+            notes.append("%d finding(s) are outside this model's validated scope (%s) and are "
+                         "reported uncertain whatever they scored: %s. See "
+                         "training/model_c/RESULTS_model_c_v1.md section 8."
+                         % (len(out_of_scope), ", ".join(sorted(model_c.SUPPORTED_THREATS)),
+                            ", ".join(sorted({f["threat"] for f in out_of_scope}))))
 
         out = kit.result(identity(), "partial" if (unscorable or dropped) else "ok",
                          findings=[],   # advisory: never a finding (FR-5.8)

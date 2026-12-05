@@ -455,7 +455,12 @@ class TestConfirmedFindingWithCoverageGap(unittest.TestCase):
                             "message": "over review threshold", "finding_ids": [fid(1)]},
                            {"rule": "insufficient_coverage", "verdict": "REVIEW",
                             "message": "only 3 of 40 files analysed", "finding_ids": []}],
-               "findings": [finding(1, severity="high")]}
+               # tool_poisoning, explicitly: this test is about the precedence rule, and the
+               # `finding` helper defaults to command_injection, which model_c.SUPPORTED_THREATS
+               # now answers `uncertain` on whatever it scores. An out-of-scope threat here would
+               # make the test pass or fail on the scope guard instead of on precedence. The rule
+               # Talha pinned is unchanged -- see TestScope for the guard itself.
+               "findings": [finding(1, severity="high", threat="tool_poisoning")]}
         # Force a confirm without depending on the stub's arbitrary probability.
         m = model_c.StubScorer()
         m.score = lambda texts: [0.99] * len(texts)
@@ -467,6 +472,93 @@ class TestConfirmedFindingWithCoverageGap(unittest.TestCase):
         self.assertIn("insufficient_coverage", rec["rationale"])
         self.assertIn("src/big.py", rec["rationale"])
         self.assertEqual(out["findings"], [])
+
+
+class TestScope(unittest.TestCase):
+    """v1 answers on tool_poisoning only; every other threat is `uncertain` whatever it scored.
+
+    Not a threshold and not tunable. v1 cannot tell a vulnerable function from the commit that
+    fixed it -- pairwise 0.668 out of fold and 0.523 on the locked test for code, against 0.999 on
+    tool descriptions, with 88.6% of code pairs within 0.05 of each other. These tests exist so
+    that widening the scope has to be deliberate: three of them fail the moment a threat is added
+    to SUPPORTED_THREATS, which is the point.
+    """
+
+    def test_only_tool_poisoning_is_in_scope(self):
+        self.assertEqual(model_c.SUPPORTED_THREATS, frozenset({"tool_poisoning"}))
+        self.assertTrue(model_c.in_scope("tool_poisoning"))
+        for t in ("command_injection", "code_injection", "path_traversal", "sql_injection",
+                  "ssrf", "unsafe_deserialization", "", None, "unknown_threat"):
+            self.assertFalse(model_c.in_scope(t), t)
+
+    def test_out_of_scope_is_uncertain_at_any_probability(self):
+        for p in (0.0, 0.01, 0.5, 0.9, 0.99, 1.0):
+            self.assertEqual(model_c.decide_scoped(p, 0.61, 0.53, "command_injection"),
+                             "uncertain", p)
+
+    def test_in_scope_matches_the_bare_threshold_rule(self):
+        for p in (0.0, 0.2, 0.52, 0.53, 0.57, 0.61, 0.99, 1.0):
+            self.assertEqual(model_c.decide_scoped(p, 0.61, 0.53, "tool_poisoning"),
+                             model_c.decide_finding(p, 0.61, 0.53), p)
+
+    def test_parity_still_uses_the_unscoped_rule(self):
+        """`decide_finding` must stay scope-free: parity_check.py re-derives Kaggle's decisions
+        with it, and those were made before any scope existed."""
+        self.assertEqual(model_c.decide_finding(0.99, 0.61, 0.53), "confirm")
+
+    def _run(self, threat, p=0.99, severity="high"):
+        m = model_c.StubScorer()
+        m.score = lambda texts: [p] * len(texts)
+        _, _, analyze = serve.make_handlers(m)
+        ctx = {"verdict": "REVIEW",
+               "reasons": [{"rule": "score_threshold", "verdict": "REVIEW",
+                            "message": "over review threshold", "finding_ids": [fid(1)]}],
+               "findings": [finding(1, threat=threat, severity=severity)]}
+        return analyze(BUNDLE, ctx)
+
+    def test_a_confident_out_of_scope_finding_cannot_reject_the_server(self):
+        """The safety property: without the guard this is a `reject` on a model that scores a
+        vulnerability and its own fix the same."""
+        out = self._run("command_injection")
+        self.assertEqual(out["recommendation"]["per_finding"][0]["decision"], "uncertain")
+        self.assertEqual(out["recommendation"]["decision"], "uncertain")
+        self.assertEqual(out["findings"], [])
+
+    def test_the_same_finding_in_scope_does_reject(self):
+        """Same probability, same severity, in-scope threat: the guard is what differs, not the
+        decision rule."""
+        out = self._run("tool_poisoning")
+        self.assertEqual(out["recommendation"]["per_finding"][0]["decision"], "confirm")
+        self.assertEqual(out["recommendation"]["decision"], "reject")
+
+    def test_an_out_of_scope_finding_cannot_approve_the_server_either(self):
+        out = self._run("command_injection", p=0.0)
+        self.assertEqual(out["recommendation"]["per_finding"][0]["decision"], "uncertain")
+        self.assertNotEqual(out["recommendation"]["decision"], "approve")
+
+    def test_the_probability_is_still_reported(self):
+        """Declining to act on a score is not a reason to hide it: the advisory has to stay
+        auditable, so a reviewer can see both what the model thought and that it was not trusted."""
+        out = self._run("command_injection")
+        self.assertAlmostEqual(out["recommendation"]["per_finding"][0]["p"], 0.99)
+
+    def test_the_note_names_the_threat_rather_than_just_counting(self):
+        out = self._run("command_injection")
+        note = " ".join(out["coverage"]["notes"])
+        self.assertIn("command_injection", note)
+        self.assertIn("validated scope", note)
+
+    def test_an_in_scope_finding_produces_no_scope_note(self):
+        out = self._run("tool_poisoning")
+        self.assertNotIn("validated scope", " ".join(out["coverage"]["notes"]))
+
+    def test_health_advertises_the_scope_and_what_was_trained(self):
+        _, health, _ = serve.make_handlers(model_c.StubScorer())
+        h = health()
+        self.assertEqual(h["threats"], ["tool_poisoning"])
+        self.assertIn("tool_poisoning", h["scope_note"])
+        # The full trained list stays visible: the model card has to be able to say what it saw.
+        self.assertIn("command_injection", h["trained_threats"])
 
 
 if __name__ == "__main__":
