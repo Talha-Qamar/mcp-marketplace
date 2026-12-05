@@ -1,0 +1,24 @@
+# Line endings for the files that are folded into a published artifact hash.
+#
+# `file_hash()` in model_c_service/model_c.py hashes the bytes of model_c.py and textprep.py
+# alongside the weights, and the result is `artifact_hash` -- the value /v1/health reports and
+# every scan record carries. Git stores these files with LF, but with core.autocrlf=true (the
+# Windows default) they check out as CRLF, so the hash depended on which machine served the model:
+#
+#   code files as CRLF (Windows checkout) -> 01023f6c...e9ef2c6c
+#   code files as LF   (Linux, CI, WSL)   -> 78370976...786207dc
+#
+# The weights are identical either way; model.safetensors has the same sha256. Only the hash of
+# record differed, and the value written into the model card, RESULTS, STATUS.md, TEST_CASES.md and
+# the release notes was the Windows-only one. Pinning these two files to LF makes `artifact_hash` a
+# property of the content rather than of the checkout, which is what a pin has to be.
+#
+# This is deliberately narrow: it names the hashed files rather than setting `* text=auto`, because
+# renormalising the whole repository would produce a diff across every file and conflict with every
+# open branch.
+#
+# NB model_a_service/model_a.py uses the same file_hash pattern and therefore has the same latent
+# bug. Fixing it changes Model A's published hash, so it is Talha's call, not something this branch
+# should do quietly.
+model_c_service/model_c.py   text eol=lf
+model_c_service/textprep.py  text eol=lf
