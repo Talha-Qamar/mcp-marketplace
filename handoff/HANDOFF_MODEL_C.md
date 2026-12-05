@@ -9,23 +9,41 @@ it up and what you must not assume.
 | | |
 |---|---|
 | Version | `model-c-v1`, `answerdotai/ModernBERT-base` fine-tune, CPU, deterministic |
-| `artifact_hash` | `sha256:01023f6c9e686556941897ad1035d538a787913b263dfa2c4d472c27e9ef2c6c` |
+| `artifact_hash` | `sha256:1a5297a90d52f151fda3ade7b178e83a64afc26ac29ed0e8b5dcb405205da00e` |
 | `model.safetensors` | `sha256:e702712549b730f580af0b48ab3669ebea2b68ecf5baede47d47edc2c8a7be0b`, 598,436,708 bytes |
-| Released | 2026-12-05 — parity 5.56e-07 against a 1e-3 tolerance, self-test 4 of 4 |
+| Released | 2026-12-05 — parity 5.56e-07 against a 1e-3 tolerance, self-test 5 of 5 |
 | Scope | **`tool_poisoning` only** (see below — this one matters for the UI) |
+| Decisions | **`confirm` or `uncertain` only.** v1 never clears a finding, so the server-level advice is only ever `reject` or `uncertain` — **`approve` can never happen.** The other thing that matters for the UI; see below |
 
-**Getting the weights.** 598 MB, so not in git and not through a PR: ask me for the
-`model_c_v1/` folder and install it with
+**Getting the weights.** 598 MB, so not in git and not through a PR. Download
+`model_c_v1.zip` from
+
+> <https://github.com/Syed-Mustafa-04/model-c-v1-weights/releases/tag/model-c-v1>
+
+a private repo that exists only to host it — you have an invitation. `SHA256SUMS.txt` and
+`INSTALL.txt` are attached to the same release, and the zip itself is
+`sha256:55975fab6aec9612509ba92f84deb405a6fe9362b53fe57eb45d622da24f1163`. Unzip it to
+`model_c_service/model_c_v1/`, where it must end up holding exactly the nine files it came with —
+`artifact_hash` is folded over every file in that folder (`file_hash` in `model_c.py`), so one stray
+or missing file changes the hash every scan record carries. Then, before serving:
 
 ```bash
 cd model_c_service
-python release.py <folder> ../training/model_c/data --name model_c_v1
+python -c "import model_c; m=model_c.ModelC('model_c_v1'); print(m.hash); print(m.self_test())"
+python parity_check.py parity/model-c-v1.jsonl --model-dir model_c_v1
 ```
 
-Do that rather than copying by hand. `release.py` validates the config, rebuilds
-`parity/model-c-v1.jsonl`, runs the parity check and the self-test, and refuses to install anything
-that fails either — which is the only thing standing between a corrupted download and a model that
-serves confident nonsense. It prints the two hashes above; if they differ, stop and tell me.
+The first prints the `artifact_hash` above and `'ok': True` — the self-test's four checks. The
+second must end in `PASS`: it rescores 60 locked-test rows on your CPU against the probabilities the
+training run recorded, tolerance 1e-3, measured 5.56e-07 here. A failure means a different
+`transformers` version or a corrupted download, and you must not serve that model — the
+confirm/reject thresholds were fitted on the training-run scores, so a drift here silently moves
+every boundary. If either hash differs, stop and tell me.
+
+**Not `release.py`.** That is my install path, not yours: it rebuilds the parity fixture from
+`training/model_c/data/*.jsonl`, which is gitignored (`DATASET_REPORT.md` §5), so on your machine it
+exits with `no parity rows built`. The fixture it would have written is already committed at
+`model_c_service/parity/model-c-v1.jsonl`, and the two commands above are the whole check.
 
 ## Already done on your side — nothing needed
 
@@ -43,12 +61,22 @@ The merge from `final1/models-abc` brought these in and they work as-is:
 
 ## What is actually left for you
 
-1. **`analyzerPins.model_c` in `src/mcpsecure/ruleset.json`** — `sha256:01023f6c…e9ef2c6c`.
+1. **`analyzerPins.model_c` in `src/mcpsecure/ruleset.json`** — `sha256:1a5297a9…205da00e`.
    `release.py --pin` would write it, but it is off by default on purpose: Model C is advisory, so
    its pin is a record rather than a safety check, and the ruleset is yours. Bump `policyVersion`
    with it if that is your convention.
-2. **The UI should distinguish two different `uncertain`s.** See the scope section below. The
-   information is already in the result, at `coverage.notes`, naming the threat.
+2. **The UI should distinguish three different `uncertain`s**, because v1 now produces three and
+   they mean very different things to a reviewer:
+   - *out of validated scope* — a code finding. The model is declining, not hesitating.
+   - *withheld* — an in-scope finding the model scored at or below `t_r`. It would have called this
+     a false positive, and v1 is not allowed to. See the next section.
+   - *genuinely in the band* — scored between 0.5255 and 0.6109.
+
+   All three are already named in `coverage.notes`, with counts and the threshold. If the card
+   shows one undifferentiated "N uncertain", a reviewer will read a declining model as a hesitant
+   one and discount the whole advisory. `/v1/health` now carries `decisions`,
+   `server_decisions` and `confirm_only_note` so the UI can state the limits without hardcoding
+   them.
 3. ~~Conformance against the real model~~ — **done, 2026-12-05.** `node scripts/conformance.js`
    against the trained model passes every check, including all 11 triage checks: `per_finding`
    cites only findings it was given, no findings of its own (FR-5.8), deterministic across two
@@ -60,6 +88,25 @@ The merge from `final1/models-abc` brought these in and they work as-is:
    back. Model A and B have the same line, so this is a pre-existing pattern rather than something
    Model C introduced, but it decides whether the live demo can run Model C on my machine. Your
    file, your call.
+
+## Confirm-only, and the one thing it changes for you
+
+**`approve` will never appear.** Do not build the card around it, and if anything in `public/` has
+a branch for "Model C approved this server", it is dead code.
+
+Why, briefly: v1 confirmed only 37.5% of unseen injections in evaluation, and the misses were
+*rejected* rather than escalated, because the uncertain band is 0.0854 wide. `recommend()` advises
+`approve` when every REVIEW-driving finding is rejected. Composed, v1 could have told an operator a
+genuinely poisoned server was safe to install. `decide_scoped` now withholds `reject`, which makes
+`approve` unreachable.
+
+The practical consequence for the UI is the **volume of `uncertain`**. On the locked test's own
+counts, 778 of 2,315 findings confirm and the other 1,537 come back `uncertain`. Model C is useful
+for finding poisoning, not for clearing servers, and the card should not look broken when most
+findings come back undecided. The per-finding `p` is still reported, so a reviewer can see what the
+model thought — just not act on it as a clearance.
+
+Full reasoning: `RESULTS_model_c_v1.md` §9.1 and `MODEL_CARD.md` "Confirm-only".
 
 ## The scope, and why it changes what the UI should say
 

@@ -43,8 +43,17 @@ never out of the model.
 ```
 reject     any finding that drove REVIEW is confirmed at severity >= medium
 approve    every finding that drove REVIEW is rejected, AND the REVIEW came only from findings
+           -- UNREACHABLE IN v1, see below
 uncertain  anything else
 ```
+
+**v1 runs in confirm-only mode and never returns `approve`.** `decide_scoped` maps `reject` to
+`uncertain`, so no `per_finding` list can be all-rejected and the middle branch has no inputs that
+satisfy it. The reason is that v1 confirmed only 37.5% of unseen injections in evaluation and
+*rejected* the misses, which combined with the rule above could have advised approving a genuinely
+poisoned server. `MODEL_CARD.md` "Confirm-only" and `RESULTS_model_c_v1.md` §9.1 carry the full
+reasoning; the rule is printed whole here because it is FINAL1_PLAN §3's rule and v2 re-enables
+rejects by changing `decide_scoped`, not by rewriting it.
 
 "Findings that drove REVIEW" are the `finding_ids` of `context.reasons` whose `verdict` is `REVIEW`.
 A REVIEW reason that carries **no** finding ids — insufficient coverage, an unavailable analyzer, a
@@ -80,7 +89,7 @@ sha256sum model_c_service/model_c_v1/model.safetensors
 `release.py` is the supported path rather than copying by hand: it validates the config, rebuilds
 `parity/model-c-v1.jsonl`, runs the parity check and the self-test, and refuses to install anything
 that fails either. Released 2026-12-05: parity max |CPU - training run| 5.56e-07 against a 1e-3
-tolerance, self-test 4 of 4, `artifact_hash sha256:01023f6c9e686556...`.
+tolerance, self-test 5 of 5, `artifact_hash sha256:1a5297a90d52f151...`.
 
 `model_c_config.json` must carry exactly these keys (validated on load, and by `release.py` before
 anything is installed):

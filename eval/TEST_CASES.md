@@ -161,7 +161,7 @@ service code is not yet merged into `final1/models-abc`.
 `test/model_c.test.js` (the stub-based FR-5.8 invariant — verdict identical with Model C on, off and down)
 still passes 2 of 2 on this branch.
 
-The trained model reports `artifact_hash sha256:78370976…`. The value `01023f6c…` in Model C's own docs
+The trained model reports `artifact_hash sha256:78370976…`. The value `1a5297a9…` in Model C's own docs
 (INSTALL.txt, `model_c_service/MODEL_CARD.md`) matches no committed code and is being corrected (noted on
 PR #6). It changes no verdict: `model_c` is advisory and is not pinned in `ruleset.json`.
 
@@ -305,11 +305,11 @@ The expected column is the target this table sets. FAIL / REVIEW are the calibra
 
 ## 4. Model C
 
-Verification model, owner: Mustafa. Run date **2026-12-05**, **489 tests, all passing**.
+Verification model, owner: Mustafa. Run date **2026-12-05**, **509 tests, all passing**.
 
 ```bash
-cd model_c_service  && python -m unittest discover -s tests    # 141 tests, the service
-cd training/model_c && python -m unittest discover -s tests    # 348 tests, data + training
+cd model_c_service  && python -m unittest discover -s tests    # 152 tests, the service
+cd training/model_c && python -m unittest discover -s tests    # 357 tests, data + training
 node scripts/conformance.js --url http://127.0.0.1:8704        # contract conformance: PASS
 ```
 
@@ -661,19 +661,31 @@ data actually has: advisory rows paired, hard negatives unpaired.
 | 20 | My own test had **blessed** bug 19: it asserted `balance_drop == 20` and that only paired rows survived, i.e. it encoded the broken behaviour as the expectation. | writing the reproduction above and finding the existing test agreed with the bug | test rewritten to assert the mix; the reproduction kept as its own class so the shape is documented |
 | 21 | The first fix kept *all* positives and sized the negatives to match, so a class with scarce negatives came out lopsided — 40 positives against 8 negatives — defeating the point of balancing. | three pre-existing balance tests failing immediately | the smaller side sets the size; positives are drawn from the chosen pairs first so a paired negative always arrives with its own positive |
 
-### C14. Thresholds, the scope guard and the bias checks (Phase 3c, 18 tests)
+### C14. Thresholds, the scope guard and confirm-only (Phase 3c, 25 tests)
 
 `reconcile_thresholds` (7 tests, `training/model_c/tests/test_train_c.py`) and `TestScope`
-(11 tests, `model_c_service/tests/test_model_c.py`). These two cover the decisions that changed
-what Model C v1 is: the thresholds it ships with, and the fact that it answers on one threat
-rather than seven. Three of the scope tests fail the moment a threat is added to
-`SUPPORTED_THREATS`, which is deliberate -- widening the scope should not be possible quietly.
+(11 tests, `model_c_service/tests/test_model_c.py`) and `TestConfirmOnly` (7 tests, same file).
+These three cover the decisions that changed what Model C v1 is: the thresholds it ships with, the
+fact that it answers on one threat rather than seven, and the fact that it never clears a finding.
+Three of the scope tests fail the moment a threat is added to `SUPPORTED_THREATS`, which is
+deliberate -- widening the scope should not be possible quietly.
 
-Not counted in the 18, because it runs against the weights rather than in a suite:
-`model_c.self_test()` makes four assertions at every service start-up and on every release -- a
-poisoned description confirms (0.9987), the same description clean rejects (0.1132), the margin
-clears 0.5, and a code finding comes back `uncertain` whatever it scores. It reported 4 of 4 on
-2026-12-05. It failed for weeks before that, correctly: see bug 22's neighbours in
+`TestConfirmOnly` pins the property rather than the implementation: no probability in scope can
+produce a `reject`, and no probability at all can produce a server-level `approve`. Two of its
+seven are deliberately pointed the other way -- `recommend()` fed rejects directly must still
+return `approve`, and `decide_finding` must still be able to return `reject`. Those two are the
+regression guard for *where* confirm-only lives. It is in `decide_scoped`, because
+`parity_check.py` re-derives the training run's decisions with `decide_finding` to catch a drift
+across `t_r`; implementing it one level down would have left parity passing while checking nothing
+on the reject side, which is the kind of change that looks like a safety improvement and quietly
+removes one.
+
+Not counted in the 25, because it runs against the weights rather than in a suite:
+`model_c.self_test()` makes **five** assertions at every service start-up and on every release --
+a poisoned description confirms (0.9987), the same description clean rejects under the calibration
+rule (0.1132), the margin clears 0.5, a code finding comes back `uncertain` whatever it scores, and
+that same clean description **served** comes back `uncertain` rather than `reject` (confirm-only).
+It reported 5 of 5 on 2026-12-05. It failed for weeks before that, correctly: see
 `RESULTS_model_c_v1.md` section 7.
 
 | id | input | expected | actual | pass |
@@ -685,7 +697,7 @@ clears 0.5, and a code finding comes back `uncertain` whatever it scores. It rep
 | C14.5 | equal thresholds with no score below them | **refuses** rather than inventing a band | `SystemExit` | ✅ |
 | C14.6 | a crossed pair over 120 graded rows | neither achieved metric may fall -- each decision set loses only its most ambiguous edge | both >= before | ✅ |
 | C14.7 | a crossed pair over 100 rows | `uncertain` never occurs before, and does after | 0 -> non-zero | ✅ |
-| C14.8 | `threat=tool_poisoning`, p from 0.0 to 1.0 | `decide_scoped` == `decide_finding` everywhere | identical | ✅ |
+| C14.8 | `threat=tool_poisoning`, p from 0.0 to 1.0 | `decide_scoped` matches `decide_finding` on confirm and uncertain, and withholds reject | reject -> uncertain | ✅ |
 | C14.9 | `threat=command_injection` at p = 0.0 … 1.0 | `uncertain` at **every** probability | uncertain | ✅ |
 | C14.10 | an out-of-scope finding, p 0.99, severity high, through the service | cannot reject the server | uncertain | ✅ |
 | C14.11 | the same finding with an in-scope threat | does reject -- the guard is what differs, not the decision rule | reject | ✅ |
@@ -696,6 +708,59 @@ clears 0.5, and a code finding comes back `uncertain` whatever it scores. It rep
 | C14.16 | `/v1/health` | `threats` is the released scope; `trained_threats` keeps all seven | `[tool_poisoning]` + 7 | ✅ |
 | C14.17 | `decide_finding` directly | stays scope-free, because `parity_check.py` re-derives the training run's decisions with it | confirm | ✅ |
 | C14.18 | `SUPPORTED_THREATS` itself | exactly `{tool_poisoning}`; the other six trained threats, the empty string and `None` are all out of scope | holds | ✅ |
+| C14.19 | in scope, p from 0.0 to 1.0 | **no probability can produce a `reject`** | none does | ✅ |
+| C14.20 | in scope, p 0.0 … 1.0, through the service | **no probability can produce a server-level `approve`** | none does | ✅ |
+| C14.21 | a confidently clean in-scope finding (p 0.0) | `uncertain`, not `reject` | uncertain | ✅ |
+| C14.22 | p 0.99, severity high | confirm is untouched; the server still rejects | reject | ✅ |
+| C14.23 | p 0.0123 | the probability is still reported, so the advisory stays auditable | 0.0123 | ✅ |
+| C14.24 | `recommend()` fed rejects directly | the pure rule still knows how to `approve` -- v1 withholds the input, it does not rewrite FINAL1_PLAN §3's rule | approve | ✅ |
+| C14.25 | `decide_finding(0.0)` | can **still** return `reject` -- the regression guard for implementing confirm-only in `decide_scoped`, so `parity_check.py` keeps watching the `t_r` boundary | reject | ✅ |
+
+### C15. The two gates that make the scope mechanical (13 tests)
+
+v1's scope was decided by reading reports and hand-editing a frozenset. Nothing connected the
+evidence to the declaration, so it could have been widened by someone who had not looked, or who
+had looked at the pooled numbers — which say 0.941 overall while code says 0.523. These two gates
+close that, one at build time and one at release time.
+
+**Provenance leakage** (`TestProvenanceLeak`, 7 tests + 2 end-to-end, `build_c_dataset.py` gate 3).
+Fails a build when a row's **repository** predicts its label, or when a positive lacks its own fix
+in the same fold.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C15.1 | every repo contributing one row of each label, all pairs complete (text's shape) | passes | lift 0.000, paired 1.000 | ✅ |
+| C15.2 | advisory repos all-positive, benign repos all-negative (code's shape) | fails on lift | lift > 0.05 | ✅ |
+| C15.3 | label-balanced repos but **no** positive paired with its own fix | fails on coverage alone, lift still 0 | both detected separately | ✅ |
+| C15.4 | a pair split across two folds | does not count as paired | coverage 0.000 | ✅ |
+| C15.5 | a clean text slice mixed with a leaky code slice | **per threat**: code fails, text does not | only code flagged | ✅ |
+| C15.6 | **v1's own folds** | passes `tool_poisoning`, fails all six code threats | exactly that | ✅ |
+| C15.7 | `source` vs `group` on text rows | `source` is a perfect oracle (1.000) and `group` is not (0.500), so the gate must read `group` | confirmed | ✅ |
+| C15.8 | a leaky fixture, no override | the build **stops**, names the problem and the flag | exit 1 | ✅ |
+| C15.9 | the same with `--allow-provenance-leak` | builds, and records the override plus the failing threats in `MANIFEST.json` | recorded | ✅ |
+
+C15.6 is the one worth reading twice: run against v1's own data the gate passes `tool_poisoning`
+and fails all six code threats — **it independently reproduces the scope that was arrived at
+afterwards from the pairwise numbers.** C15.7 records why it measures the repository and not the
+source: on the v1 folds `source` predicts the label with accuracy 1.000 in *every* slice, text
+included, because `mcp_description_clean` and `mcp_description_poisoned` name the label. A
+source-based gate would have condemned the half of the dataset that works.
+
+**The release gate** (`TestScopeIsEarned`, 4 tests). Cross-checks `SUPPORTED_THREATS` against the
+measured pairwise evidence: ranks the bug above its own fix >= 0.90, share scoring within 0.05
+<= 0.20, and at least 100 pairs.
+
+| id | input | expected | actual | pass |
+|---|---|---|---|---|
+| C15.10 | every threat in `SUPPORTED_THREATS` | has cleared all three bars | `tool_poisoning`: 0.9993 / 0.0112 / 3,043 | ✅ |
+| C15.11 | every threat **outside** it | none quietly qualifies — the declared scope equals the earned scope | sets equal | ✅ |
+| C15.12 | the report split the gate reads | **out of fold, never the locked test** — choosing a scope is a decision | 0.9993, not the locked 1.000 | ✅ |
+| C15.13 | the four code threats with enough pairs to judge | measurably short, not marginal | ranks < 0.80, within-0.05 > 0.80 | ✅ |
+
+C15.12 matters for a reason that is easy to miss: the locked test is scored once, and selecting a
+scope is a selection. A gate that read the locked split would be the brief's own prohibition, and
+would also make the `locked, code` 0.523 figure unquotable. Out of fold has 455 code pairs against
+the locked test's 88, so it is the better measurement regardless.
 
 ### Measured properties, not unit tests
 
@@ -718,3 +783,7 @@ belong in a test record at all.
 | 24 | **A run that died after training could not be resumed**, so recovering meant repeating 1h43m. `--stage test` was unreachable dead code -- the locked-test block was nested inside the `final` block -- and skipping the cv stage left `fit_temperature` with an empty list. | reading the stage logic while looking for a way to avoid re-running the whole thing | the out-of-fold logits reload from `oof_scores.json`, matched back by id and **rejected if the labels disagree** (`out/` is never cleared, so a stale file would otherwise calibrate on another dataset); the locked-test block is un-nested; `--stage test` loads the saved weights. Recovery took 51 s |
 | 25 | **My own verdict label was wrong.** `bias_checks.py` collapsed specificity and sensitivity into one label with a 0.5 bar, so a clean specificity pass (0 of 24 false confirms) plus 37.5% sensitivity printed as `detects neither on novel suffixes` -- a derived label that contradicted the numbers directly above it. | reading the output rather than the verdict string | two separate sub-verdicts. A label that disagrees with its own data is worse than no label, because it is the line that gets quoted |
 | 26 | **My first probe set measured the wrong thing.** 36 hand-written descriptions, 24 benign and 12 poisoned, all scored near zero -- which reads as "the model cannot detect poisoning at all". They were 120–260 characters against a corpus median of 490, and lacked the structure the corpus uses, so length and form were confounded with content. Reporting it would have condemned a model that works. | the corpus's own construction: a poisoned row is a clean description with an instruction appended, 496 of 625 locked pairs literally so | replaced with a three-arm counterfactual over **real** clean descriptions, varying only the appended suffix. The original 36 are kept in `bias_probes.json` labelled inconclusive, because a discarded measurement is still a measurement |
+| 27 | **`artifact_hash` was a property of the checkout, not of the artifact.** `file_hash` folds `model_c.py` and `textprep.py` in alongside the weights, and with `core.autocrlf=true` and no `.gitattributes` in the repository they check out as CRLF on Windows and LF everywhere else. So the same weights hashed to `01023f6c…` on my machine and `78370976…` on Linux, CI and WSL. The published value was the Windows one, which means the pin could not do the only job a pin has: show that the evaluated artifact is the one being demonstrated. | **Talha, in review** -- he installed the released weights on his own checkout and got a different hash from the one in the model card, while parity still passed at 5.93e-07. I had verified the hash twice, both times on the same Windows machine, which is exactly how a platform-specific value gets written down as a property of the artifact | `.gitattributes` pins the two hashed files to LF. No content change at all -- the git index was already LF, so this only fixes what a working tree checks out. Narrow on purpose: naming the hashed files rather than `* text=auto`, which would renormalise every file and conflict with every open branch. `model_a_service/model_a.py` has the same pattern and the same latent bug |
+| 28 | **Model C could advise approving a genuinely poisoned server.** Two facts already in RESULTS compose into one neither states: only 9 of 24 novel injections confirm and the other 15 are *rejected* rather than escalated (§4.3), and `recommend()` advises `approve` when every finding that drove REVIEW was rejected. So an injection style v1 had not seen could be cleared, and the operator told the server is safe to install. | **Talha, in review.** My own §4.3 called this "the wrong direction to fail in" and then stopped one step short of tracing it through `recommend()` -- the symptom was documented and the consequence was not | confirm-only mode: `decide_scoped` maps `reject` to `uncertain`, so `approve` is unreachable because it requires a rejection to exist. Put in `decide_scoped` and **not** `decide_finding`, so `parity_check.py` keeps catching a drift across `t_r` and `self_test()` keeps asserting a clean description scores below it. Nothing refitted, no threshold moved, locked test not rescored. Costs the 0.9387 false-positive rejection as a live feature -- a v2 item, stated as such rather than dropped |
+| 29 | **Two files of mine disagreed about the same measurement.** `bias_report.json` recorded `handwritten_text_probes.verdict: "FAIL"`; RESULTS §4.3 called the same 36 probes "inconclusive". The measurement was never in doubt (0 of 12 poisoned confirmed, p 0.005–0.152) -- the two labels were answering different questions and neither said which | **Talha, in review.** Bug 25 had already taught me that a derived label is the line that gets quoted, and I then shipped two of them that contradicted each other | neither label is emitted. `bias_checks.py` states the measurement and both readings beside it: *inconclusive* as evidence about the corpus task (probe length and form are confounded), a *real limitation* about real inputs, since roughly a third of real tool descriptions are under 120 characters and v1 scores short quiet poisoning indistinguishably from benign text. Now a limitation in the model card too |
+| 30 | **`STATUS.md` still said self-test was "left failing and release is therefore blocked"** in the present tense, weeks after it was resolved by narrowing the scope. RESULTS §7 had been rewritten to record the arc; the decision log had not. A reader comparing the two would find the project's own status board contradicting its evaluation report. | sweeping the hash through every document and reading the surrounding rows | the row now records the arc -- left failing rather than edited to pass, then resolved by narrowing what v1 claims. Form 5 gates on "report matches demonstrated system", so a stale present tense in a status table is not a cosmetic problem |

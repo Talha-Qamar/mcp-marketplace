@@ -496,10 +496,15 @@ class TestScope(unittest.TestCase):
             self.assertEqual(model_c.decide_scoped(p, 0.61, 0.53, "command_injection"),
                              "uncertain", p)
 
-    def test_in_scope_matches_the_bare_threshold_rule(self):
+    def test_in_scope_matches_the_threshold_rule_except_that_reject_is_withheld(self):
+        """Was an identity assertion against `decide_finding` until confirm-only landed on
+        2026-12-05. That identity is exactly what stopped being true, so the test states the
+        difference rather than being deleted: confirm and uncertain pass through, reject becomes
+        uncertain."""
         for p in (0.0, 0.2, 0.52, 0.53, 0.57, 0.61, 0.99, 1.0):
-            self.assertEqual(model_c.decide_scoped(p, 0.61, 0.53, "tool_poisoning"),
-                             model_c.decide_finding(p, 0.61, 0.53), p)
+            bare = model_c.decide_finding(p, 0.61, 0.53)
+            scoped = model_c.decide_scoped(p, 0.61, 0.53, "tool_poisoning")
+            self.assertEqual(scoped, "uncertain" if bare == "reject" else bare, p)
 
     def test_parity_still_uses_the_unscoped_rule(self):
         """`decide_finding` must stay scope-free: parity_check.py re-derives Kaggle's decisions
@@ -559,6 +564,151 @@ class TestScope(unittest.TestCase):
         self.assertIn("tool_poisoning", h["scope_note"])
         # The full trained list stays visible: the model card has to be able to say what it saw.
         self.assertIn("command_injection", h["trained_threats"])
+
+
+class TestConfirmOnly(unittest.TestCase):
+    """Confirm-only mode (2026-12-05): v1 may confirm a finding or escalate it, never clear it.
+
+    Why it exists, in one line: of 24 novel injections appended to real clean descriptions only 9
+    confirmed and the other 15 were *rejected* rather than escalated (RESULTS section 4.3), and
+    `recommend()` advises `approve` when every finding that drove REVIEW was rejected. Composed,
+    that could have told an admin a genuinely poisoned server was safe to install.
+    """
+
+    def _run(self, threat="tool_poisoning", p=0.0, severity="medium"):
+        m = model_c.StubScorer()
+        m.score = lambda texts: [p] * len(texts)
+        _, _, analyze = serve.make_handlers(m)
+        ctx = {"verdict": "REVIEW",
+               "reasons": [{"rule": "score_threshold", "verdict": "REVIEW",
+                            "message": "over review threshold", "finding_ids": [fid(1)]}],
+               "findings": [finding(1, threat=threat, severity=severity)]}
+        return analyze(BUNDLE, ctx)
+
+    def test_no_probability_in_scope_can_produce_a_reject(self):
+        for p in (0.0, 0.001, 0.1, 0.3, 0.5255, 0.53, 0.6, 0.6109, 0.99, 1.0):
+            self.assertNotEqual(model_c.decide_scoped(p, 0.6109, 0.5255, "tool_poisoning"),
+                                "reject", p)
+
+    def test_a_confidently_clean_finding_is_uncertain_not_rejected(self):
+        out = self._run(p=0.0)
+        self.assertEqual(out["recommendation"]["per_finding"][0]["decision"], "uncertain")
+
+    def test_the_server_advice_can_never_be_approve(self):
+        """The property that actually matters: nothing the model can score produces `approve`."""
+        for p in (0.0, 0.01, 0.2, 0.5, 0.52, 0.9, 1.0):
+            out = self._run(p=p)
+            self.assertNotEqual(out["recommendation"]["decision"], "approve", p)
+
+    def test_confirm_is_untouched(self):
+        """Only the clearing half is withheld. A confirmed serious finding still rejects the
+        server, so the 0.992 confirm precision on tool_poisoning is still doing work."""
+        out = self._run(p=0.99, severity="high")
+        self.assertEqual(out["recommendation"]["per_finding"][0]["decision"], "confirm")
+        self.assertEqual(out["recommendation"]["decision"], "reject")
+
+    def test_the_probability_is_still_reported(self):
+        """Withholding the decision is not a reason to hide the score; the advisory stays
+        auditable."""
+        out = self._run(p=0.0123)
+        self.assertAlmostEqual(out["recommendation"]["per_finding"][0]["p"], 0.0123)
+
+    def test_the_pure_rule_still_knows_how_to_approve(self):
+        """`recommend()` is FINAL1_PLAN section 3's rule and is deliberately left whole: fed
+        rejects directly it still returns `approve`. v2 re-enables rejects by changing
+        `decide_scoped`, not by rewriting the rule."""
+        r = model_c.recommend([pf(1, "reject"), pf(2, "reject")], idless_review=False)
+        self.assertEqual(r["decision"], "approve")
+
+    def test_decide_finding_can_still_reject(self):
+        """Regression guard for where confirm-only was implemented. It is in `decide_scoped`, not
+        `decide_finding`, because `parity_check.py` re-derives the training run's decisions with
+        `decide_finding` to catch a drift across t_r, and `self_test()` asserts a clean description
+        scores below t_r. Folding it in lower down would leave both passing while checking nothing
+        on the reject side."""
+        self.assertEqual(model_c.decide_finding(0.0, 0.6109, 0.5255), "reject")
+
+
+class TestScopeIsEarned(unittest.TestCase):
+    """The release gate: `SUPPORTED_THREATS` must match the measured pairwise evidence.
+
+    Before this, `pairwise_check.py` wrote a report a human read and `SUPPORTED_THREATS` was a
+    hand-edited frozenset. Nothing connected them, so the scope could have been widened by someone
+    who had not looked -- or who had looked at the pooled numbers, which say 0.941 overall while
+    code says 0.523.
+
+    The three bars, and why each is needed:
+
+      ranks the bug above its own fix  >= 0.90   the task itself, held constant within a pair
+      share scoring within 0.05        <= 0.20   indifference. On v1's code this was 0.886: the
+                                                 model barely distinguishes the two halves at all,
+                                                 and that says so more directly than the accuracy,
+                                                 which could come out lucky
+      pairs                            >= 100    `sql_injection` has 11 out-of-fold pairs and one
+                                                 locked positive. Without this bar a slice could
+                                                 pass on noise
+
+    **Measured out of fold, never on the locked test.** The locked test is scored once, and
+    choosing a scope is a decision -- using it here would be exactly the thing the brief forbids,
+    and would also make the `locked, code` 0.523 figure unquotable. `out_of_fold` has 455 code
+    pairs against the locked test's 88, so it is the better measurement anyway.
+    """
+
+    RANKS_MIN = 0.90
+    WITHIN_MAX = 0.20
+    PAIRS_MIN = 100
+    REPORT = (Path(__file__).resolve().parents[2]
+              / "training" / "model_c" / "pairwise_report.json")
+
+    def setUp(self):
+        if not self.REPORT.is_file():
+            self.skipTest("pairwise_report.json not found; run training/model_c/pairwise_check.py")
+        self.by_threat = json.loads(self.REPORT.read_text(encoding="utf-8"))["out_of_fold"]["by_threat"]
+
+    def _passes(self, m):
+        return (m["ranks_vuln_above_fix"] >= self.RANKS_MIN
+                and m["share_within_0_05"] <= self.WITHIN_MAX
+                and m["pairs"] >= self.PAIRS_MIN)
+
+    def test_every_threat_in_scope_has_earned_it(self):
+        for threat in sorted(model_c.SUPPORTED_THREATS):
+            with self.subTest(threat=threat):
+                self.assertIn(threat, self.by_threat,
+                              "%s is in SUPPORTED_THREATS but has no pairwise measurement" % threat)
+                m = self.by_threat[threat]
+                self.assertGreaterEqual(m["ranks_vuln_above_fix"], self.RANKS_MIN)
+                self.assertLessEqual(m["share_within_0_05"], self.WITHIN_MAX)
+                self.assertGreaterEqual(m["pairs"], self.PAIRS_MIN)
+
+    def test_no_threat_outside_the_scope_quietly_qualifies(self):
+        """The other direction. If a threat clears all three bars it should either be in scope or
+        the reason it is not should be written down -- not left for a reader to notice."""
+        qualified = {t for t, m in self.by_threat.items() if self._passes(m)}
+        self.assertEqual(qualified, set(model_c.SUPPORTED_THREATS),
+                         "the measured evidence and the declared scope disagree; widen "
+                         "SUPPORTED_THREATS, or record in MODEL_CARD.md why a qualifying threat is "
+                         "still withheld")
+
+    def test_the_gate_does_not_read_the_locked_test(self):
+        """Pins where the numbers come from. The locked test is scored once and choosing a scope is
+        a decision, so this gate must be blind to it."""
+        full = json.loads(self.REPORT.read_text(encoding="utf-8"))
+        self.assertIn("locked_test_locked", full, "report shape changed; re-check this gate")
+        self.assertIsNot(self.by_threat, full["locked_test_locked"]["by_threat"])
+        # tool_poisoning is 1.000 on the locked test and 0.9993 out of fold: if the gate were
+        # silently reading the locked split this would not notice, so assert the actual value.
+        self.assertAlmostEqual(self.by_threat["tool_poisoning"]["ranks_vuln_above_fix"], 0.9993,
+                               places=4)
+
+    def test_the_code_threats_are_measurably_short_of_the_bar(self):
+        """Not a tautology: records *by how much*, so a future reader can see the gate is not set
+        just below whatever v1 happened to achieve."""
+        for threat in ("code_injection", "command_injection", "path_traversal", "ssrf"):
+            with self.subTest(threat=threat):
+                m = self.by_threat[threat]
+                self.assertFalse(self._passes(m))
+                self.assertLess(m["ranks_vuln_above_fix"], 0.80)
+                self.assertGreater(m["share_within_0_05"], 0.80)
 
 
 if __name__ == "__main__":

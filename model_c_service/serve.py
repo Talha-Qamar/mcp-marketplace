@@ -58,6 +58,15 @@ def make_handlers(m):
                 "scope_note": ("v1 answers on %s only; any other threat is reported uncertain "
                                "whatever it scores. training/model_c/RESULTS_model_c_v1.md "
                                "section 8." % ", ".join(sorted(model_c.SUPPORTED_THREATS))),
+                # Confirm-only: advertised so the admin UI can say that this analyzer is not able
+                # to clear a server, rather than leaving an operator to infer it from never seeing
+                # an `approve`. RESULTS_model_c_v1.md section 9.1.
+                "decisions": [model_c.CONFIRM, model_c.UNCERTAIN],
+                "server_decisions": [model_c.SERVER_REJECT, model_c.SERVER_UNCERTAIN],
+                "confirm_only_note": ("v1 confirms a finding or escalates it; it never clears one, "
+                                      "so this analyzer can never advise approve. It caught 37.5% "
+                                      "of unseen injections in evaluation, and clearing on that "
+                                      "basis could have cleared real poisoning."),
                 "contract_version": kit.CONTRACT_VERSION}
 
     def analyze(bundle, context):
@@ -89,6 +98,11 @@ def make_handlers(m):
                 "p": p,
             })
         out_of_scope = [f for f in per_finding if not model_c.in_scope(f["threat"])]
+        # Findings confirm-only withheld a rejection on. The probability is already reported per
+        # finding, so this adds no information -- it makes what is there legible, and says in the
+        # same breath why the low score is not a clearance. Counted, not listed as "probably fine".
+        withheld = [f for f in per_finding
+                    if model_c.in_scope(f["threat"]) and f["p"] <= m.cfg["t_r"]]
 
         rec = model_c.recommend(per_finding, idless_review=idless, unscorable=unscorable,
                                 version=m.version,
@@ -105,6 +119,13 @@ def make_handlers(m):
                          % (dropped, model_c.MAX_FINDINGS))
         if idless:
             notes.append("a REVIEW reason carried no finding ids; it cannot be verified")
+        if withheld:
+            notes.append("%d finding(s) scored at or below the reject threshold (%.4f) but are "
+                         "reported uncertain, not cleared: v1 runs in confirm-only mode because it "
+                         "confirmed only 37.5%% of unseen injections in evaluation, and a low score "
+                         "is therefore not evidence a finding is a false positive. See "
+                         "training/model_c/RESULTS_model_c_v1.md section 9.1."
+                         % (len(withheld), m.cfg["t_r"]))
         if out_of_scope:
             # Named threats, not just a count: a reviewer reading "3 findings uncertain" would
             # reasonably read it as a hesitant model, when the truth is that this model was never
