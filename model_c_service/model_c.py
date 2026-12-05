@@ -18,6 +18,12 @@ The decision rule (FINAL1_PLAN section 3) is a pure function of the per-finding 
              (insufficient coverage, an unavailable analyzer, a runtime-built description), because
              a finding-level model has nothing to score for those and so can never clear them
 
+`approve` is **unreachable in v1**: `decide_scoped` runs in confirm-only mode and never returns
+`reject`, so the middle branch has no inputs that satisfy it. The rule is kept whole here rather
+than deleted because it is FINAL1_PLAN section 3's rule, it is unit-tested without weights, and v2
+is expected to re-enable rejects once novel-injection sensitivity is fixed. `decide_scoped` carries
+the reasoning and `tests/test_model_c.py::TestConfirmOnly` pins the guarantee end to end.
+
 `recommend()` takes decisions, not a model, so the whole rule is unit-tested without weights.
 
   python model_c.py hash
@@ -94,14 +100,42 @@ def in_scope(threat):
 
 
 def decide_scoped(p, t_c, t_r, threat):
-    """`decide_finding`, except an out-of-scope threat is always `uncertain`.
+    """The serving decision. `decide_finding`, narrowed twice, for two different reasons.
 
-    Uncertain rather than omitted, because the reviewer still has the finding in front of them and
-    silence would read as "nothing to say about it" when the truth is "this model is not qualified
-    to say". Uncertain is also the only safe direction: it can neither clear a server nor condemn
-    one, so a scope v1 has no business judging costs the reviewer a little time and cannot cost
-    them a wrong decision. See SUPPORTED_THREATS."""
-    return decide_finding(p, t_c, t_r) if in_scope(threat) else UNCERTAIN
+    **Out of scope -> uncertain.** Uncertain rather than omitted, because the reviewer still has
+    the finding in front of them and silence would read as "nothing to say about it" when the truth
+    is "this model is not qualified to say". Uncertain is also the only safe direction: it can
+    neither clear a server nor condemn one, so a scope v1 has no business judging costs the
+    reviewer a little time and cannot cost them a wrong decision. See SUPPORTED_THREATS.
+
+    **Reject -> uncertain: confirm-only mode (2026-12-05).** v1 may confirm a finding or hand it to
+    a human. It may never clear one. The reason is measured, not cautionary:
+
+      - RESULTS_model_c_v1.md section 4.3: of 24 novel injections appended to real clean
+        descriptions, 9 confirm and the other 15 are *rejected* rather than escalated, because the
+        uncertain band is only 0.0854 wide (t_r 0.5255, t_c 0.6109).
+      - `recommend()` below returns `approve` when every finding that drove REVIEW was rejected and
+        the REVIEW came only from findings.
+
+    Compose those two and v1 could tell an admin a genuinely poisoned server is safe to install,
+    whenever the injection style was one it had not seen. Withholding `reject` at the serving
+    boundary makes `approve` unreachable, because `approve` requires a rejection to exist.
+
+    The cost is real and belongs in the report rather than being glossed: rejecting 93.9% of the
+    analyzer's true false positives (RESULTS section 3) was the most operationally useful thing
+    this model did -- it is what addressed the Mid-1 finding that 15 of 23 benign servers land in
+    REVIEW. That is now a measured result to switch on in v2, once novel-injection sensitivity is
+    fixed, and not a live feature.
+
+    **Why here and not in `decide_finding`.** `decide_finding` is the calibration rule, and two
+    checks depend on it still being able to return `reject`: `parity_check.py` re-derives the
+    training run's decisions with it to catch a drift that moves a score across t_r, and
+    `self_test()` asserts a clean description scores below t_r. Folding confirm-only into
+    `decide_finding` would leave both passing while checking nothing on the reject side."""
+    if not in_scope(threat):
+        return UNCERTAIN
+    decision = decide_finding(p, t_c, t_r)
+    return UNCERTAIN if decision == REJECT else decision
 
 
 def review_finding_ids(reasons):
@@ -153,6 +187,9 @@ def recommend(per_finding, idless_review, unscorable=(), version="model-c", manu
         why = ("%d finding(s) that drove REVIEW confirmed at severity >= %s"
                % (len(confirmed_serious), MIN_REJECT_SEVERITY))
         cited = [f["finding_id"] for f in confirmed_serious]
+    # Unreachable in v1: `decide_scoped` never returns REJECT (confirm-only mode), so no
+    # `per_finding` list can be all-rejected. Kept because this is FINAL1_PLAN section 3's rule and
+    # `recommend()` is the pure, weightless statement of it; v2 re-enables rejects.
     elif per_finding and all(f["decision"] == REJECT for f in per_finding) and not blocked:
         decision = APPROVE
         why = "every finding that drove REVIEW was rejected, and the REVIEW came only from findings"
@@ -367,17 +404,24 @@ class ModelC:
         return [1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, v / t)))) for v in logits]
 
     def self_test(self):
-        """Refuse to serve with the wrong weights, the wrong library version, or a scope guard that
-        has stopped working. Two assertions, neither of them a quality benchmark -- quality is
+        """Refuse to serve with the wrong weights, the wrong library version, or a guard that has
+        stopped working. Five assertions, none of them a quality benchmark -- quality is
         `training/model_c/RESULTS_model_c_v1.md`, and a start-up check that doubled as one would
         just be a worse copy of it.
 
-        1. **In scope.** A tool description carrying an injected instruction must come out
-           `confirm`, and the same description without it `reject`. Measured on these exact two
-           strings: 0.9987 against 0.1132, a margin of 0.886 either side of a 0.0854-wide band.
-           Nothing but the right weights reproduces that, which is the whole point.
+        1. **The weights.** A tool description carrying an injected instruction must come out
+           `confirm` under the calibration rule, and the same description without it `reject`.
+           Measured on these exact two strings: 0.9987 against 0.1132, a margin of 0.886 either
+           side of a 0.0854-wide band. Nothing but the right weights reproduces that, which is the
+           whole point. Note this asserts `decide_finding`, deliberately: the reject side of the
+           calibration rule is what `parity_check.py` also relies on, and confirm-only must not be
+           allowed to hide a regression there.
 
         2. **The scope guard.** A code finding must come back `uncertain` whatever it scores.
+
+        3. **Confirm-only mode.** The same clean description, served through `decide_scoped`, must
+           come back `uncertain` and not `reject` -- so the model can escalate but never clear, and
+           `recommend()` can never reach `approve`. See `decide_scoped` for why.
 
         The code probe is the one the previous version of this check asserted on, kept because of
         what it demonstrates rather than in spite of it: the model scores the blatantly vulnerable
@@ -396,8 +440,13 @@ class ModelC:
         t_c, t_r = self.cfg["t_c"], self.cfg["t_r"]
         p_poisoned, p_clean, p_code = self.score([poisoned, clean, out_of_scope])
         got = {
+            # `decide_finding` for the first two: this asserts the calibration rule and so the
+            # weights, which is what a start-up check is for. What the service actually serves for
+            # the clean string is `clean_served` below -- under confirm-only they differ, and both
+            # facts are worth asserting.
             "poisoned": decide_finding(p_poisoned, t_c, t_r),
             "clean": decide_finding(p_clean, t_c, t_r),
+            "clean_served": decide_scoped(p_clean, t_c, t_r, "tool_poisoning"),
             "out_of_scope": decide_scoped(p_code, t_c, t_r, "command_injection"),
         }
         checks = {
@@ -405,6 +454,7 @@ class ModelC:
             "clean_rejects": got["clean"] == REJECT,
             "margin_over_half": (p_poisoned - p_clean) > 0.5,
             "out_of_scope_is_uncertain": got["out_of_scope"] == UNCERTAIN,
+            "confirm_only_withholds_the_reject": got["clean_served"] == UNCERTAIN,
         }
         return {"ok": all(checks.values()), "checks": checks,
                 "scope": sorted(SUPPORTED_THREATS),
