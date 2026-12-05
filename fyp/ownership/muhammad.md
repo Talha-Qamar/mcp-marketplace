@@ -1,9 +1,5 @@
 # Ownership note: Muhammad (integration and end-to-end tests)
 
-> **GenAI disclosure:** this note was drafted by Claude (Anthropic, Claude Opus 5.5) at my request,
-> from the code and the descriptions of PRs #3 and #4. I reviewed it against the code before it was
-> pushed and I answer for every statement in it. It is listed on Form 13 as Core-assist.
-
 ## What I own
 Integration of Models A, B and C into the marketplace (PR #3, PR #4), in four parts:
 1. **CI**: `.github/workflows/ci.yml`
