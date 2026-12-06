@@ -131,7 +131,7 @@ flowchart TB
     X --> DS --> T --> F --> PW
     PW -->|tool descriptions| IN
     PW -->|code| OUT
-    IN --> C["<b>At scan time: Model C service :8704</b><br/>runs only on a policy-v8 REVIEW<br/>(never on PASS or FAIL)<br/>approve / reject / uncertain,<br/>stored beside the verdict (FR-5.8)"]
+    IN --> C["<b>At scan time: Model C service :8704</b><br/>runs only on a policy-v8 REVIEW<br/>(never on PASS or FAIL)<br/>confirm-only: confirm / uncertain,<br/>stored beside the verdict (FR-5.8)"]
 ```
 
 **Caption.** Figure 3: Data and training pipeline of the Verification Agent (Model C v1), and the scope it was
@@ -142,11 +142,14 @@ thresholds, marketplace use), `config/analyzers.json` (`model_c`: stage `triage`
 `required: false`), `src/mcpsecure/ruleset.json` (Model C is not in `analyzerPins`).
 
 **[VERIFY]:**
-- **Hash.** The card gives `sha256:01023f6c…2c6c`. The weights installed from `model-c-v1-weights` hash to
-  `sha256:78370976e681…`. Mustafa to correct the card and release notes. The figure shows no hash because of this.
+- **Hash (resolved, PR #12).** The released artefact hash is `sha256:1a5297a9…a00e`. The earlier
+  `01023f6c…` / `78370976…` pair came from CRLF versus LF checkouts of the hashed source files, now pinned to LF
+  in `.gitattributes`. The figure still shows no hash, so it does not need to change when the hash does.
 - **Thresholds (resolved).** `model_c_v1/model_c_config.json` sets `t_c` (confirm) 0.6109 and `t_r` (reject)
-  0.5255, matching the figure. The card's "Thresholds" section names them the other way round; Mustafa to fix that
-  sentence.
+  0.5255, matching the figure and the card. (An earlier version of this note said the card had them the other
+  way round; it does not: the card's reversed pair is the *fitted* values that `reconcile_thresholds` corrected.)
+- **Confirm-only (PR #12).** v1 maps `reject` to `uncertain` when serving, so the advice is confirm / uncertain
+  per finding and never `approve` for the server. The node at the bottom says so.
 - **Pin.** Model C is advisory, so it is deliberately absent from `analyzerPins`. If the report says it is "pinned",
   change that to "recorded in each scan record".
 - Mustafa should confirm the whole figure, since he owns Model C.
