@@ -91,6 +91,6 @@ hbar("fig4d_system_real_servers",
      ["Vulnerable releases not approved (62/66)", "Vulnerable releases auto-rejected (25/66)",
       "Popular servers not rejected (23/23)", "Labelled demo servers agreeing (17/17)"],
      [93.9, 37.9, 100, 100], 100, "Share of releases (%)", pct,
-     note="First three bars: run7 (eval/results/run7gpu.md). Last bar: policy-v8, real_demo.json.")
+     note="First three bars: run7 under policy-v7 (eval/results/run7gpu.md). Last bar: policy-v8, real_demo.json.")
 
 print("wrote", sorted(p.name for p in OUT.glob("fig4*.png")))

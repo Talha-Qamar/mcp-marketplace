@@ -191,18 +191,22 @@ always agreeing with the analyzer; it rejects 93.9% of the analyzers' false posi
 ![Figure 4d](png/fig4d_system_real_servers.png)
 
 **Caption.** Figure 4d: End-to-end verdicts of the full pipeline (analyzers and policy) on real MCP server
-releases labelled by the GitHub Advisory Database; every bar is higher-is-better (none of the 23 popular servers was rejected, 15 went to REVIEW). Drawn from `MODEL_B_REPORT.md` and
+releases labelled by the GitHub Advisory Database; every bar is higher-is-better (none of the 23 popular servers was rejected, 15 went to REVIEW). The first three bars are run7 under policy-v7; the last is policy-v8. Drawn from `MODEL_B_REPORT.md` and
 `src/mcpsecure/real_demo.json` at `main` @ `43e747b`.
 
 **Files read (all of Figure 4):** `model_a_service/MODEL_CARD.md`, `model_b_service/MODEL_CARD.md`,
 `model_c_service/MODEL_CARD.md`, `MODEL_B_REPORT.md` (summary table and §10), `src/mcpsecure/real_demo.json`
 (17 servers, `measured`).
 
-**[VERIFY]:**
-- 4a: 20.8% is 11 of 53 with the override rule; the model alone gets 8 of 53 (15.1%). Say which one the text uses.
-- 4b: check the bars against the mid report's Fig 7.1 so the two figures use the same metric. That figure is not in
-  the repo.
-- 4d: the 17/17 agreement is measured under policy-v8 (`policy_version` in all 17 `measured` entries of
-  `real_demo.json`). The 62/66, 25/66 and 0/23 figures come from run7 (`eval/results/run7gpu.md`), which
-  `MODEL_B_REPORT.md` describes alongside policy-v7, and run7gpu.md itself does not state a policy version. Either
-  caption the run7 bars as policy-v7 or re-run run7 under policy-v8 before the report claims policy-v8 for them.
+**Resolved (6 Dec 2026):**
+- 4a: the report uses 20.8% (11 of 53, with the override rule) and says so: Table 7.1 gives "11 of 53 at review
+  (8 by the model, 3 by the indicator rule)" and Figure 7.4a labels the bar "11 of 53". The model alone is 8 of 53
+  (15.1%).
+- 4b: different metric from the mid report's Model B figure (`diagrams/results_chart.tex`, Figure 8.1 in the final
+  report), which shows held-out precision, recall and F1 on `test_mcp_new`; 4b shows out-of-fold PR-AUC per class.
+  The final report keeps the mid figure for Model B (Chapter 7 refers to it) and does not use 4b, so they do not
+  clash. If 4b goes on a slide, keep the "Out-of-fold PR-AUC" axis label.
+- 4d: the first three bars (62/66, 25/66, 23/23) are run7, policy-v7: `run7gpu.md` was committed on 15 Oct 2026
+  (`45dd5be`), when `ruleset.json` was `policy-v7`; policy-v8 arrived on 3 Dec (`2dee8d8`). The last bar (17/17)
+  is policy-v8. The chart note now says so. The final report does not use 4d; Chapter 8 reports run7 as the
+  Iteration-1 result.
