@@ -94,7 +94,7 @@
       return `<tr>
         <td><div class="sp-repo">${esc(t.repo)}</div><div class="sp-cell-sub sp-mono">${esc(t.ref)}</div></td>
         <td>${advisoryCell(s.label)}</td>
-        <td class="sp-mono">${esc(EXPECTED[s.expected] || s.expected)}</td>
+        <td class="sp-mono sp-nowrap">${esc(EXPECTED[s.expected] || s.expected)}</td>
         <td>${verdictWord(m && m.verdict)}</td>
         <td class="sp-col-agree">${agree}</td>
         <td class="sp-col-action"><button class="btn btn-outline btn-sm" type="button" data-real="${esc(s.key)}">Scan</button></td>

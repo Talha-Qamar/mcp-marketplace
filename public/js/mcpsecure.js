@@ -1863,18 +1863,46 @@ function renderModelC(tri, { compact = false } = {}) {
       ? '<span class="mcs-quiet-tag" title="scripts/model_c_stub.py: fixed answers, not the trained model">stand-in, not the trained model</span>'
       : '<span class="mcs-quiet-tag">trained model</span>';
     const colour = { reject: '#f87171', approve: '#4ade80', uncertain: '#fbbf24', confirm: '#f87171' };
-    const rows = (rec.per_finding || []).map(f => `<tr>
+    // Why each finding got its decision, from the scope and thresholds the service advertised
+    // at /v1/health (scanRecord.triage.scope). Older records without a scope get no reason.
+    const scope = tri.scope || {};
+    const inScope = Array.isArray(scope.threats) ? t => scope.threats.includes(t) : null;
+    const th = scope.thresholds || {};
+    const confirmOnly = Array.isArray(scope.decisions) && !scope.decisions.includes('reject');
+    const scopeNames = (scope.threats || []).map(t => THREAT_LABEL[t] || t).join(', ');
+    const per = rec.per_finding || [];
+    const why = f => {
+      if (!inScope) return '';
+      if (f.decision === 'confirm') return 'Agrees with the analyzer: the score is above the confirm threshold.';
+      if (!inScope(f.threat)) return `Outside what v1 is released for (${escapeHtml(scopeNames)}). Scored, but not used.`;
+      if (typeof th.reject === 'number' && f.p <= th.reject) return 'Low score, but v1 never clears a finding (confirm-only).';
+      if (typeof th.confirm === 'number' && typeof th.reject === 'number') return `Between the reject (${th.reject.toFixed(2)}) and confirm (${th.confirm.toFixed(2)}) thresholds.`;
+      return '';
+    };
+    const rows = per.map(f => `<tr>
         <td><code class="mcs-hash-short">${escapeHtml(String(f.finding_id || '').slice(7, 19))}</code></td>
         <td>${escapeHtml(SLOT_NAME[f.slot] || f.slot || '')}</td><td>${escapeHtml(THREAT_LABEL[f.threat] || f.threat || '')}</td>
-        <td style="color:${colour[f.decision] || 'inherit'};font-weight:600;">${escapeHtml(f.decision)}</td>
-        <td>${typeof f.p === 'number' ? f.p.toFixed(2) : ''}</td></tr>`).join('');
+        <td style="white-space:nowrap;"><span style="color:${colour[f.decision] || 'inherit'};font-weight:600;">${escapeHtml(f.decision)}</span>${typeof f.p === 'number' ? ` <span style="color:var(--text-3);">${f.p.toFixed(2)}</span>` : ''}</td>
+        <td style="color:var(--text-2);">${why(f)}</td></tr>`).join('');
+    // One plain sentence on what the recommendation means, before the table.
+    const outside = inScope ? per.filter(f => !inScope(f.threat)).length : 0;
+    const summary = [];
+    if (inScope && per.length && outside === per.length) {
+      summary.push(`All ${per.length} finding${per.length === 1 ? ' is' : 's are'} outside what v1 is released for (${escapeHtml(scopeNames)}), so Model C leaves ${per.length === 1 ? 'it' : 'them'} to the reviewer.`);
+    } else if (outside) {
+      summary.push(`${outside} of ${per.length} findings are outside what v1 is released for (${escapeHtml(scopeNames)}).`);
+    }
+    if (confirmOnly) summary.push('v1 is confirm-only: it can confirm a finding or pass it to the reviewer, never clear it.');
+    const notes = (tri.notes || []).filter(Boolean);
     body = `
       ${p(`Recommendation: <strong style="color:${colour[rec.decision] || 'inherit'}">${escapeHtml(rec.decision)}</strong> ${badge}`)}
+      ${summary.length ? p(summary.join(' ')) : ''}
       ${rows ? `<table class="mcs-modelc-table" style="width:100%;font-size:0.8rem;border-collapse:collapse;margin:0.25rem 0 0.5rem;">
-        <thead><tr style="text-align:left;color:var(--text-3);"><th>Finding</th><th>Analyzer</th><th>Threat</th><th>Model C</th><th>P(true)</th></tr></thead>
+        <thead><tr style="text-align:left;color:var(--text-3);"><th>Finding</th><th>Analyzer</th><th>Threat</th><th>Model C · P(true)</th><th>Why</th></tr></thead>
         <tbody>${rows}</tbody></table>` : ''}
       ${compact ? '' : `<details style="font-size:0.8rem;color:var(--text-2);"><summary>Rationale and model identity</summary>
         <pre style="white-space:pre-wrap;margin:0.4rem 0;">${escapeHtml(rec.rationale)}</pre>
+        ${notes.length ? `<ul style="margin:0.4rem 0 0.4rem 1rem;padding:0;">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join('')}</ul>` : ''}
         <div>${escapeHtml(a.id || 'model_c')} ${escapeHtml(a.version || '')} · ${escapeHtml(a.engine || '')} · <code class="mcs-hash-short">${escapeHtml(String(a.artifact_hash || '').slice(0, 23))}…</code></div>
       </details>`}`;
   }

@@ -278,6 +278,15 @@ async function runScan(request, version = 1, onStage = null) {
       status: triage.result.status,
       error: triage.result.error || null,
       recommendation: triage.result.recommendation || null,
+      // The service's own notes (out-of-scope threats, confirm-only withholding) and the scope
+      // and thresholds it advertised at /v1/health, so the reviewer sees why a finding is
+      // "uncertain" instead of reading it as a hesitant model.
+      notes: (triage.result.coverage && triage.result.coverage.notes) || [],
+      scope: triage.health ? {
+        threats: triage.health.threats || null,
+        thresholds: triage.health.thresholds || null,
+        decisions: triage.health.decisions || null,
+      } : null,
       advisory: true,
     } : null,
     verdict,
