@@ -1200,8 +1200,12 @@ const MCSWatcher = (() => {
         `;
       }
 
-      // Reload watcher table
+      // Reload watcher table. render() rebuilds the whole dashboard, including an empty
+      // #watcher-update-result, so carry the result card over or it vanishes at once.
+      const shown = resultEl ? resultEl.innerHTML : '';
       await render(document.querySelector('.mcs-watcher-root') || document.querySelector('main .container'));
+      const fresh = document.getElementById('watcher-update-result');
+      if (fresh && shown) fresh.innerHTML = shown;
     } catch (e) {
       if (resultEl) resultEl.innerHTML = `<div class="card" style="border-color:var(--error)">Error: ${escapeHtml(e.message)}</div>`;
     }
